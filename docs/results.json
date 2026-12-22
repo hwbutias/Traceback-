@@ -20,6 +20,9 @@
   },
   "case_type_all_pct": 95.5,
   "first_diagnosis_pct": 94.5,
+  "cause_pct": 81.3,
+  "cause_n": 327,
+  "cause_with_proof_pct": 100.0,
   "missed_by_scenario": {
     "silent_failure": 14
   },
@@ -46,7 +49,7 @@
   "refunds_on_ai_confidence_alone": 0,
   "audit": {
     "ok": true,
-    "entries": 4448,
+    "entries": 4491,
     "broken_at": null
   },
   "hotspots": [

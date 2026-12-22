@@ -21,7 +21,7 @@ Open http://localhost:8000, or try the [live demo](https://traceback-demo.onrend
 | Staff sign-in | `STAFF_OFFICER_PASSWORD`, `STAFF_SUPERVISOR_PASSWORD`, `STAFF_AGENT_PASSWORD`, each 12 characters or more. An account without one is switched off. |
 | PostgreSQL instead of in-memory SQLite | `DATABASE_URL=postgresql+psycopg://user@host/db`. **Use an empty database: TraceBack's tables are dropped at every start.** |
 | Different limits and deadlines | `BANK_RULES=rules.json`, with any field from `tbengine/config.py` |
-| Gemini reads unfamiliar log wording | `GEMINI_API_KEY` and `GEMINI_MODEL`. Without them a small local model does it. Never commit the key. |
+| Gemini reads unfamiliar log wording and customers' own words, and shortens case briefs | `GEMINI_API_KEY` and `GEMINI_MODEL`. Without them, local models and rules take over. Never commit the key. |
 
 ## Test and measure
 
@@ -29,6 +29,7 @@ Open http://localhost:8000, or try the [live demo](https://traceback-demo.onrend
 pytest                                  # add TEST_PG_URL=... to run the engine tests on PostgreSQL too
 python -m tbengine.evaluate --save      # rewrites docs/results.json, shown on the Results page
 python -m tbengine.check_gemini         # live Gemini check, about a minute
+python -m tbengine.check_words          # customers' own words; add --gemini for the live model
 ```
 
 ## How it works
@@ -40,14 +41,16 @@ python -m tbengine.check_gemini         # live Gemini check, about a minute
 | Known message formats | `codes.py` | Maps them to standard reason codes |
 | AI | `ai.py` | Reads unfamiliar wording; suggests a case type when no proof exists |
 | Hotspots | `hotspots.py` | Finds ATMs, partners and hours failing more than normal |
-| Customer assistant | `assistant.py`, `messages.py` | WhatsApp, USSD and phone, English and draft Twi |
+| Customer assistant | `assistant.py`, `messages.py` | WhatsApp, app, USSD and phone, English and draft Twi |
+| Customers' own words | `listen.py` | Links a sentence in English, Pidgin or Twi to one of the customer's payments, for them to confirm |
+| Case brief | `brief.py` | What happened, what proves it, what to do and what to say, each with its source |
 | Spoken Twi commands | `voice.py` | Our own small recogniser. The customer confirms before anything happens. |
 | Records | `store.py` | Tamper-evident audit log; one refund per debit, enforced by the database |
 | Synthetic world | `generator.py`, `simulator.py` | Customers, payments, planted failures, simulated staff and partners |
 | Staff sign-in | `auth.py` | Sets who may decide a case |
 | Dashboard | `app.py`, `web/` | FastAPI and React, with no build step |
 
-See [where our rules come from](docs/ghana-rules.md), [failure types and ownership](docs/failure-types.md) and [safety and AI guardrails](docs/safety.md).
+See [what we promised and what works](docs/proposal-check.md), [where our rules come from](docs/ghana-rules.md), [failure types and ownership](docs/failure-types.md) and [safety and AI guardrails](docs/safety.md).
 
 ## Known limits
 
@@ -56,6 +59,8 @@ See [where our rules come from](docs/ghana-rules.md), [failure types and ownersh
 - The Twi has not been checked by native speakers.
 - WhatsApp, SMS, USSD and calls are simulated. Twi speech covers only a few commands (yes, no, help, how much is left), and has [not been tested on real calls](speech/README.md).
 - Gemini has had one small live check: `gemini-3.5-flash-lite` read 8 of 10 difficult phrases correctly, against 4 of 10 for the local model. We wrote the phrases, so real logs may differ. A free key allows few calls a minute; when calls fail, the local model takes over for a minute.
+- On 24 sentences we wrote in English, Pidgin and Twi, Gemini found the right meaning in 21 of the 22 calls that went through. Our word rules got 17 of 24 at first, and 21 after we improved them on those same sentences, so real customers will be harder.
+- English speech uses the browser's own service, which may send audio to its maker. It is for the demo, not for real customers.
 - Refund deadlines for ATMs and cards follow published Bank of Ghana rules. Message formats, failure rates, refund amount limits and the manual-process baseline are our assumptions.
 
 Licensed under Apache 2.0. `tbengine/web/vendor` contains React and ReactDOM (MIT) and htm (Apache 2.0).

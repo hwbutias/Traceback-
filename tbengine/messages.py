@@ -33,6 +33,11 @@ T = {
         "footer": " GCB remmisa wo PIN da.",
     },
 }
+def merchant_proof(debit, ref: str) -> str:
+    return (f"Payment confirmed: GHS {cedis(debit.amount)} at {debit.terminal} on {debit.at:%d/%m %H:%M} DID go through, even if the terminal "
+            f"showed failed. Bank reference {debit.ref}. Please do not charge the customer again. Ref {ref}.")
+
+
 SHORT = str.maketrans({"ɛ": "e", "ɔ": "o", "Ɛ": "E", "Ɔ": "O", "₵": "S"})
 
 

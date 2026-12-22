@@ -53,3 +53,11 @@ code{font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywher
 @media(max-width:1100px){.stories{grid-template-columns:repeat(2,1fr)}.two,.work{grid-template-columns:1fr}.items{max-height:340px}.phones{grid-template-columns:1fr}.phone{max-width:400px;width:100%}.results{grid-template-columns:1fr 1fr}}
 @media(max-width:640px){main,.top,.clock{padding-left:14px;padding-right:14px}.kpis{grid-template-columns:1fr 1fr}.kpis>div{border-bottom:1px solid var(--line)}.kpis strong{font-size:24px}.stories,.results{grid-template-columns:1fr}.time li{grid-template-columns:1fr;gap:0}.nav{order:3;flex-basis:100%}.who{margin-left:auto}.syn{margin:0}}
 @media(prefers-reduced-motion:no-preference){.btn,.item{transition:background .12s}}
+.brief{display:grid;gap:12px;margin:12px 0 0}
+.brief>div{display:grid;grid-template-columns:130px 1fr;gap:4px 14px}
+.brief dt{font-weight:600}
+.brief dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.brief dd span{display:block}
+.lang{padding:8px 12px 0}
+.lang .btn[aria-pressed=true]{font-weight:700;opacity:1;text-decoration:underline}
+@media(max-width:560px){.brief>div{grid-template-columns:1fr}}

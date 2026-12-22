@@ -12,9 +12,9 @@ from pathlib import Path
 
 from . import hotspots
 from .ai import CaseClassifier, LocalReader
-from .codes import read_by_rules
+from .codes import REASONS, read_by_rules
 from .engine import Engine
-from .generator import NOVEL, SCENARIOS, make_customers, make_payments
+from .generator import FAIL_REASON, NOVEL, SCENARIOS, kind_of, make_customers, make_payments
 from .models import CASE_TYPES, REAL_FAILURE
 from .simulator import Simulator
 
@@ -75,7 +75,7 @@ def run(seed=2027, n=3000, days=5):
     planted = [p for p in pays if p.truth]
     clean = [p for p in pays if not p.truth]
     case = lambda p: e.cases.get(e.case_of.get(p.debit.id, ""))
-    det, typ, first = defaultdict(list), defaultdict(list), []
+    det, typ, first, cause = defaultdict(list), defaultdict(list), [], []
     for p in planted:
         c = case(p)
         det[p.debit.family].append(bool(c))
@@ -83,6 +83,9 @@ def run(seed=2027, n=3000, days=5):
             own = alone.cases[alone.case_of[p.debit.id]]
             first.append(own.first_type == p.truth)
             typ[p.debit.family].append(own.type == p.truth)
+            if p.truth == REAL_FAILURE:
+                why = {"partial": "PARTIAL_DISPENSE", "merchant_unpaid": "MERCHANT_NOT_CREDITED"}.get(p.scenario, FAIL_REASON[kind_of(p.debit.channel)])
+                cause.append((own.cause == REASONS[why][1], p.scenario not in ("missing_proof", "conflict")))
     told = [min((datetime.fromisoformat(m["at"]) for m in e.store.get_messages(case_id=case(p).id)), default=None)
             for p in planted if case(p)]
     told_h = [(t - p.debit.at).total_seconds() / 3600 for t, p in zip(told, [p for p in planted if case(p)]) if t]
@@ -122,7 +125,8 @@ def run(seed=2027, n=3000, days=5):
         "seed": seed, "payments": n, "planted_problems": len(planted), "cases": len(e.cases),
         "detection_pct": {k: pct(v) for k, v in sorted(det.items())}, "detection_n": {k: len(v) for k, v in sorted(det.items())},
         "case_type_pct": {k: pct(v) for k, v in sorted(typ.items())}, "case_type_all_pct": pct([x for v in typ.values() for x in v]),
-        "first_diagnosis_pct": pct(first),
+        "first_diagnosis_pct": pct(first), "cause_pct": pct([k for k, _ in cause]), "cause_n": len(cause),
+        "cause_with_proof_pct": pct([k for k, proof in cause if proof]),
         "missed_by_scenario": {s: sum(1 for p in planted if p.scenario == s and not case(p)) for s in SCENARIOS
                                if any(p.scenario == s and not case(p) for p in planted)},
         "false_alarm_pct": pct([bool(case(p)) for p in clean]),

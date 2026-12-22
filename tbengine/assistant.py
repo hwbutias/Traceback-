@@ -1,4 +1,4 @@
-"""Customer assistant for WhatsApp, USSD and phone, in English and draft Twi.
+"""Customer assistant for WhatsApp, the app, USSD and phone, in English and draft Twi.
 
 It can look up the verified customer's own cases, open a report and hand over to a person.
 It has no route to the refund functions, so no wording can talk it into moving money.
@@ -9,6 +9,7 @@ import re
 import secrets
 from datetime import timedelta
 
+from .ai import mask
 from .messages import SHORT, T, WHAT
 from .models import DELIVERED, HOLD, cedis
 
@@ -18,7 +19,9 @@ S = {
         "bad_id": "That does not match. Please try the last 4 digits of your account number again.",
         "locked": "I could not verify you, so I am passing you to a person. Nothing has changed on your account.",
         "is_this": "We see a GHS {amt} {what} at {when} that did not complete. Is this the one?",
+        "this_one": "We see a GHS {amt} {what} at {when}. Is this the one?",
         "pick": "Which payment is the problem?",
+        "not_found": "I cannot find that payment. Is it one of these?",
         "none": "I see no recent payments on your account. A person can help you.",
         "what_wrong": "GHS {amt} at {when}. What happened?",
         "opened": "Thank you. I have opened case {ref} and staff will check the records. Our records show this payment as completed, so a person must look at it. Ref {ref}.",
@@ -37,7 +40,9 @@ S = {
         "bad_id": "Ɛne nea yɛwɔ no nhyia. Yɛsrɛ wo, san kyerɛw wo akontaa nɔma no mu nɔma 4 a etwa toɔ.",
         "locked": "Mantumi anhu sɛ ɛyɛ wo, enti mede wo rekɔma obi. Hwee nsesae wɔ wo akontaa no mu.",
         "is_this": "Yɛhu {what}, GHS {amt}, {when}, a anwie yie. Ɛyɛ eyi anaa?",
+        "this_one": "Yɛhu {what}, GHS {amt}, {when}. Ɛyɛ eyi anaa?",
         "pick": "Ɛhe na ɔhaw no wɔ?",
+        "not_found": "Menhu saa sika no. Ɛyɛ eyinom mu baako anaa?",
         "none": "Menhu sika biara a wode adi dwuma nnansa yi. Obi bɛtumi aboa wo.",
         "what_wrong": "GHS {amt}, {when}. Ɛdeɛn na ɛsiiɛ?",
         "opened": "Yɛda wo ase. Mabue asɛm {ref}. Yɛn nkrataa kyerɛ sɛ ɛkɔɔ yie, enti obi bɛhwɛ mu yie. Ref {ref}.",
@@ -68,6 +73,12 @@ WORDS = {
 SPOKEN = {"yes": "Aane (yes)", "no": "Daabi (no)", "help": "Boa me (help me)", "balance": "Me sika no aka sɛn (how much money is left)"}
 
 
+def stage_of(c):
+    """Which approved message fits this case now."""
+    stage = STAGE.get(c.status, "checking") if c.open else DONE.get(c.resolution, "checking")
+    return "checking" if stage == "refund_coming" and (c.flags or c.type in (HOLD, DELIVERED)) else stage
+
+
 class Assistant:
     def __init__(self, engine):
         self.e, self.sessions = engine, {}
@@ -79,23 +90,43 @@ class Assistant:
         self.sessions[sid] = {"cust": cust, "channel": channel, "lang": cust.language, "state": "verify", "tries": 0, "choices": []}
         return self._out(sid, "hello")
 
-    def say(self, sid, text, now):
+    def own_words(self, sid, text):
+        """True when the message is a sentence to understand, not a menu choice, a code or a secret."""
+        s, text = self.sessions.get(sid), text.strip()[:500]
+        return bool(s and s["state"] == "open" and not self._secret(text) and len(text.split()) > 2
+                    and self._choice(s, text) is None)
+
+    @staticmethod
+    def _secret(text):
+        return re.search(r"\b(pin|password|pasewɔd)\b", text, re.I) or re.fullmatch(r"\d{4}", text)
+
+    @staticmethod
+    def _choice(s, text):
+        if re.fullmatch(r"\d", text):
+            return int(text) - 1
+        low = text.lower()
+        return next((i for i, (label, _) in enumerate(s["choices"]) if label.lower() in (low, low.translate(SHORT))
+                     or label.translate(SHORT).lower() == low), None)
+
+    def say(self, sid, text, now, meaning=None):
         s = self.sessions.get(sid)
         if not s or s["state"] == "over":
             return {"session": sid, "text": "", "options": [], "end": True}
         text = text.strip()[:500]
         if s["state"] == "verify":
             return self._verify(sid, s, text, now)
-        if re.search(r"\b(pin|password|pasewɔd)\b", text, re.I) or re.fullmatch(r"\d{4}", text):
+        if self._secret(text):
             return self._out(sid, "pin", menu=True)
-        pick = int(text) - 1 if re.fullmatch(r"\d", text) else None
-        if pick is None:
-            low = text.lower()
-            pick = next((i for i, (label, _) in enumerate(s["choices"]) if label.lower() in (low, low.translate(SHORT))
-                         or label.translate(SHORT).lower() == low), None)
+        pick = self._choice(s, text)
         if pick is not None and 0 <= pick < len(s["choices"]):
             return self._do(sid, s, s["choices"][pick][1], now)
+        if meaning and meaning["intent"] in ("problem", "status"):
+            return self._find(sid, s, meaning, mask(text), now)
+        if meaning and meaning["intent"] == "human":
+            return self._do(sid, s, ("human",), now)
         found = next((k for k, p in WORDS.items() if re.search(p, text, re.I)), None)
+        if meaning and found == "status":           # a whole sentence that was understood and is not about a payment
+            found = None
         acts = {a[0]: a for _, a in s["choices"]}
         if found in ("yes", "no") and found in acts:
             return self._do(sid, s, acts[found], now)
@@ -105,6 +136,26 @@ class Assistant:
             s["lang"] = "tw" if found == "twi" else "en"
             return self._out(sid, "lang", menu=True)
         return self._out(sid, "limits", menu=True)
+
+    def _find(self, sid, s, m, words, now):
+        """Links what the customer said to one of their own payments. They confirm it before anything happens."""
+        ids = [i for i in self.e.by_customer[s["cust"].id] if timedelta(0) <= now - self.e.debits[i].at <= timedelta(days=14)]
+        if not ids or not (m["amount"] or m["family"] or m["day"] is not None):
+            return self._status(sid, s, now)
+        def fits(d):
+            return ((not m["amount"] or d.amount == round(m["amount"] * 100)) and (not m["family"] or d.family == m["family"])
+                    and (m["day"] is None or (now.date() - d.at.date()).days == m["day"]))
+        hits = [i for i in ids if fits(self.e.debits[i])][::-1]
+        if not hits:
+            return self._recent(sid, s, now, "not_found")
+        if len(hits) > 1:
+            trouble = [i for i in hits if i in self.e.case_of and self.e.cases[self.e.case_of[i]].open]
+            if len(trouble) != 1:
+                return self._list(sid, s, hits[:4])
+            hits = trouble
+        d, cid = self.e.debits[hits[0]], self.e.case_of.get(hits[0])
+        then = ("case", cid) if cid else ("report", d.id, words) if m["intent"] == "problem" else ("debit", d.id)
+        return self._out(sid, "this_one", self._facts(s, d), choices=[("o_yes", ("yes", *then)), ("o_no", ("no",))])
 
     def spoken(self, sid, heard):
         """What a recognised command would mean here, for the customer to confirm. Changes nothing."""
@@ -123,6 +174,7 @@ class Assistant:
         if s["tries"] >= 3:
             s["state"] = "over"
             self.e.store.log(now, "Assistant", "verification_failed", None, customer=s["cust"].id, channel=s["channel"])
+            self.e.ask_for_person(s["cust"].id, s["channel"], now, verified=False)
             return self._out(sid, "locked", end=True)
         return self._out(sid, "bad_id")
 
@@ -131,24 +183,29 @@ class Assistant:
                       key=lambda c: (not c.open, -c.debit.at.timestamp()))
         mine = [c for c in mine if c.open or now - c.resolved <= timedelta(days=2)]
         if mine:
-            return self._out(sid, "is_this", self._facts(s, mine[0].debit), choices=[("o_yes", ("yes", mine[0].id)), ("o_no", ("no",))])
+            return self._out(sid, "is_this", self._facts(s, mine[0].debit), choices=[("o_yes", ("yes", "case", mine[0].id)), ("o_no", ("no",))])
         return self._recent(sid, s, now)
 
-    def _recent(self, sid, s, now):
+    def _recent(self, sid, s, now, key="pick"):
         ids = [i for i in self.e.by_customer[s["cust"].id] if now - self.e.debits[i].at <= timedelta(days=3)][-4:][::-1]
         if not ids:
             return self._out(sid, "none", choices=[("o_human", ("human",)), ("o_end", ("end",))])
+        return self._list(sid, s, ids, key)
+
+    def _list(self, sid, s, ids, key="pick"):
         out = []
         for i in ids:
             f = self._facts(s, self.e.debits[i])
             out.append((f"GHS {f['amt']} · {f['when']}", ("debit", i)))
-        return self._out(sid, "pick", choices=out + [("o_human", ("human",))])
+        return self._out(sid, key, choices=out + [("o_human", ("human",))])
 
     def _do(self, sid, s, act, now):
         kind = act[0]
         if kind == "more":
             return self._screen(sid, s, act[1], act[2], False)
         if kind == "yes":
+            return self._do(sid, s, act[1:], now)
+        if kind == "case":
             return self._case(sid, s, act[1])
         if kind == "no":
             return self._recent(sid, s, now)
@@ -158,13 +215,15 @@ class Assistant:
             d = self.e.debits[act[1]]
             return self._out(sid, "what_wrong", self._facts(s, d), choices=[("w_" + d.family, ("report", d.id)), ("o_human", ("human",))])
         if kind == "report":
-            c = self.e.customer_report(act[1], S["en"]["w_" + self.e.debits[act[1]].family], now)
+            c = self.e.customer_report(act[1], act[2] if len(act) > 2 else S["en"]["w_" + self.e.debits[act[1]].family], now)
+            s["case"] = c.id
             return self._out(sid, "opened", {"ref": c.id}, menu=True)
         if kind == "status":
             return self._status(sid, s, now)
         if kind == "human":
             s["state"] = "over"
-            self.e.store.log(now, "Assistant", "handed_to_person", None, customer=s["cust"].id, channel=s["channel"])
+            self.e.ask_for_person(s["cust"].id, s["channel"], now, s.get("case") or next(
+                (self.e.case_of[i] for i in self.e.by_customer[s["cust"].id][::-1] if i in self.e.case_of and self.e.cases[self.e.case_of[i]].open), ""))
             return self._out(sid, "human", end=True)
         s["state"] = "over"
         return self._out(sid, "bye", end=True)
@@ -173,10 +232,7 @@ class Assistant:
         c = self.e.cases[cid]
         if c.debit.customer != s["cust"].id:
             return self._out(sid, "limits", menu=True)
-        stage = STAGE.get(c.status) if c.open else DONE.get(c.resolution)
-        if stage == "refund_coming" and (c.flags or c.type in (HOLD, DELIVERED)):
-            stage = "checking"
-        d = c.debit
+        s["case"], stage, d = cid, stage_of(c), c.debit
         text = T[s["lang"]][stage].format(amt=cedis(d.amount), due=cedis(c.refund_due or d.amount), ref=c.id,
                                           what=WHAT[s["lang"]][d.family], when=d.at.strftime("%d/%m %H:%M"))
         return self._out(sid, None, raw=text, menu=True)

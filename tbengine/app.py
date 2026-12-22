@@ -25,8 +25,10 @@ from .ai import CaseClassifier, GeminiReader, LocalReader
 from .assistant import Assistant
 from .voice import MAX_BYTES, BadAudio, TwiCommands
 from .auth import COOKIE, SESSION_SECONDS, STAFF, Staff, TooMany
+from .brief import shorten, write as write_brief
 from .config import BankRules
 from .engine import Engine, NotAllowed
+from .listen import understand
 from .generator import Factory, make_customers, make_payments
 from .models import Customer
 from .simulator import Simulator
@@ -141,7 +143,7 @@ class Mode(BaseModel):
 class Chat(BaseModel):
     session: str = ""
     customer: str = ""
-    channel: Literal["whatsapp", "ussd", "voice"] = "whatsapp"
+    channel: Literal["whatsapp", "app", "ussd", "voice"] = "whatsapp"
     text: str = Field("", max_length=500)
 
 
@@ -151,6 +153,10 @@ def brief(c):
             "at": d.at, "type": c.type, "cause": c.cause, "confidence": c.confidence, "basis": c.basis, "status": c.status,
             "action": c.action, "owner": c.owner, "deadline": c.deadline, "priority": c.priority, "escalated": c.escalated,
             "flags": c.flags, "resolution": c.resolution, "resolved": c.resolved, "origin": c.origin, "opened": c.opened}
+
+
+def calls():
+    return [{**b, "name": world.engine.customers[b["customer"]].name} for b in world.engine.callbacks if not b["done_by"]]
 
 
 @app.get("/api/me")
@@ -211,12 +217,14 @@ def overview():
                 "holds": sum(1 for c in opened if c.status == "monitoring"), "returned": sum(r["amount"] for r in revs),
                 "auto": sum(1 for r in revs if r["by"] == "TraceBack rules"), "staff": sum(1 for r in revs if r["by"] != "TraceBack rules"),
                 "minutes_to_tell": round(statistics.median(told), 1) if told else None,
+                "found_first": sum(1 for c in cs if c.origin == "detected"), "reported": sum(1 for c in cs if c.origin != "detected"),
+                "callbacks": calls(),
                 "alarms": sum(1 for c in cs if any("refund" in f for f in c.flags)),
                 "flow": [flow[k] for k in sorted(flow)], "hotspots": list(spots.values()),
                 "queue": [brief(c) for c in sorted(needs, key=lambda c: (-c.priority, c.opened))[:5]],
                 "stories": [{"key": k, "title": v[4], "look": v[5], "customer": v[0], "case": e.case_of.get(world.played.get(k, "")),
                              "played": k in world.played} for k, v in STORIES.items()],
-                "reader": "gemini" if world.reader.key and world.reader.model else "local"}
+                "reader": "gemini" if world.reader.on else "local"}
 
 
 @app.get("/api/cases")
@@ -248,10 +256,35 @@ def case(cid: str, role: str = Depends(viewer)):
         blocked = [k["name"] + ": " + k["detail"] for k in c.checks if not k["ok"]] if c.status == "awaiting_approval" else []
         return {**brief(c), "debit": vars(c.debit), "customer_info": {"name": cust.name, "phone": cust.phone, "account": "••••••" + cust.account[-4:],
                 "language": cust.language, "contact": cust.contact}, "refund_due": c.refund_due, "execute_at": c.execute_at, "claim": c.claim,
+                "brief": write_brief(c, e), "ai_brief": world.reader.on, "callback": next((b for b in calls() if b["case"] == cid), None),
                 "report": c.report, "checks": checks, "why_not_auto": blocked, "priority_why": c.priority_why, "timeline": c.timeline,
                 "evidence": [{**vars(x), "hard": x.hard} for x in e.evidence[c.debit.id]], "messages": world.store.get_messages(case_id=cid),
                 "claim_packet": e.claim_packet(c) if c.claim else None,
                 "refund_by": e.rules.refund_by(c.debit.channel, c.debit.at), "refund_source": e.rules.refund_source(c.debit.channel)}
+
+
+@app.post("/api/cases/{cid}/summary")
+def summary(cid: str, role: str = Depends(signed_in)):
+    """Gemini's short version of the brief. Staff only, so visitors cannot use up the key."""
+    with world.lock:
+        c = world.engine.cases.get(cid)
+        if not c:
+            raise HTTPException(404, "No such case")
+        lines = write_brief(c, world.engine)
+    text = shorten(c, world.engine, lines, world.reader if world.reader.on else None)
+    if not text:
+        raise HTTPException(503, "The AI summary is not available right now. The brief below comes straight from the case record.")
+    return {"text": text}
+
+
+@app.post("/api/callbacks/{bid}/done")
+def called(bid: int, role: str = Depends(signed_in)):
+    with world.lock:
+        try:
+            world.engine.called_back(bid, STAFF[role], world.sim.now)
+        except NotAllowed as err:
+            raise HTTPException(409, str(err))
+        return {"ok": True}
 
 
 @app.post("/api/cases/{cid}/{action}")
@@ -336,7 +369,11 @@ def chat(c: Chat):
             if c.customer not in world.engine.customers:
                 raise HTTPException(404, "No such customer")
             return world.assistant.start(c.customer, c.channel, world.sim.now)
-        return world.assistant.say(c.session, c.text, world.sim.now)
+        own = world.assistant.own_words(c.session, c.text)
+    # Asked outside the lock, so a slow reply from Gemini never holds up the case engine.
+    meaning = understand(c.text, world.reader if world.reader.on else None) if own else None
+    with world.lock:
+        return world.assistant.say(c.session, c.text, world.sim.now, meaning)
 
 
 @app.get("/api/audit")

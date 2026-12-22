@@ -8,7 +8,7 @@ const STATUS = {auto_pending: 'Automatic refund scheduled', awaiting_approval: '
 const DONE = {reversed_auto: 'Refunded automatically', reversed_staff: 'Refunded by staff', returned_by_bank: 'Returned by bank undo', hold_released: 'Hold released', proof_sent: 'Proof sent', declined: 'Declined'};
 const state = c => c.status === 'resolved' ? DONE[c.resolution] : STATUS[c.status];
 const tone = c => c.status === 'resolved' ? (c.resolution === 'declined' ? 'plain' : 'ok') : c.status === 'awaiting_approval' || c.status === 'investigating' ? 'bad' : 'warn';
-const EVENT = {reversal_posted: 'Refund posted', customer_told: 'Customer told', case_opened: 'Case opened', case_closed: 'Case closed', diagnosed: 'Diagnosed', routed: 'Routed', claim_sent: 'Claim sent', evidence_confirmed: 'Evidence confirmed', evidence_recorded: 'Evidence recorded', approval_refused: 'Approval refused', auto_stopped: 'Automatic refund stopped', escalated: 'Escalated', alarm: 'Alarm', mode_changed: 'Mode changed', signed_in: 'Signed in', signed_out: 'Signed out', sign_in_failed: 'Sign-in failed', verification_failed: 'Verification failed', handed_to_person: 'Handed to a person'};
+const EVENT = {reversal_posted: 'Refund posted', customer_told: 'Customer told', case_opened: 'Case opened', case_closed: 'Case closed', diagnosed: 'Diagnosed', routed: 'Routed', claim_sent: 'Claim sent', merchant_told: 'Shop told', person_asked: 'Asked for a person', called_back: 'Customer called', evidence_confirmed: 'Evidence confirmed', evidence_recorded: 'Evidence recorded', approval_refused: 'Approval refused', auto_stopped: 'Automatic refund stopped', escalated: 'Escalated', alarm: 'Alarm', mode_changed: 'Mode changed', signed_in: 'Signed in', signed_out: 'Signed out', sign_in_failed: 'Sign-in failed', verification_failed: 'Verification failed', handed_to_person: 'Handed to a person'};
 
 async function api(path, body) {
   const r = await fetch('/api' + path, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
@@ -31,12 +31,13 @@ function Flow({rows}) {
     <div className="row sm">${kinds.map(([k, c]) => html`<span key=${k} className="row" style=${{gap: 5}}><i style=${{width: 10, height: 10, background: c, borderRadius: 2}}></i>${TYPE[k]}</span>`)}</div></div>`;
 }
 
-function Overview({o, open, play, busy, phone}) {
+function Overview({o, open, play, busy, phone, me, called}) {
   return html`<${React.Fragment}>
+    ${o.callbacks.length > 0 && html`<section className="card"><h2>Customers waiting for a call</h2><div className="stack" style=${{marginTop: 10}}>${o.callbacks.map(b => html`<${CallBack} key=${b.id} b=${b} me=${me} act=${called} open=${open}/>`)}</div></section>`}
     <section className="card kpis" aria-label="Key figures">
       <div><span className="muted">Returned to customers</span><strong>${money(o.returned)}</strong><span className="sm muted">${o.auto} automatic, ${o.staff} by staff</span></div>
       <div><span className="muted">Need a person now</span><strong>${o.needs_person}</strong><span className="sm muted">${o.overdue} past deadline</span></div>
-      <div><span className="muted">Typical time to tell customer</span><strong>${o.minutes_to_tell} min</strong><span className="sm muted">after the debit</span></div>
+      <div><span className="muted">Typical time to tell customer</span><strong>${o.minutes_to_tell} min</strong><span className="sm muted">${o.found_first} of ${o.found_first + o.reported} cases found before the customer reported them</span></div>
       <div><span className="muted">Waiting on others</span><strong>${o.waiting_partner + o.holds}</strong><span className="sm muted">${o.waiting_partner} claims, ${o.holds} holds</span></div>
     </section>
     <section className="card"><h2>Play a failed payment</h2><p className="muted">Each one sends new messages through the same engine as the background traffic.</p>
@@ -54,6 +55,21 @@ function Overview({o, open, play, busy, phone}) {
           ${!o.queue.length && html`<p className="muted">No one is waiting for a decision.</p>`}</section></div></div></${React.Fragment}>`;
 }
 
+const LINE = {whatsapp: 'WhatsApp', app: 'the app', ussd: 'USSD', voice: 'the phone line'};
+function CallBack({b, me, act, open}) {
+  return html`<div className="note warn"><div><b>${b.name}</b> asked for a person on ${LINE[b.channel]}, ${when(b.at)}.${b.verified ? '' : ' They did not pass the account check, so verify them first.'}</div>
+    <div className="row" style=${{marginTop: 8}}>${open && b.case && html`<button className="btn small" onClick=${() => open(b.case)}>Open case</button>`}${me.role ? html`<button className="btn small" onClick=${() => act(b)}>I have called them</button>` : html`<span className="sm muted">Staff can mark this done after signing in.</span>`}</div></div>`;
+}
+
+function Brief({c, me, tell}) {
+  const [ai, setAi] = useState(''), [busy, setBusy] = useState(false);
+  useEffect(() => setAi(''), [c.id, c.status]);
+  const ask = async () => { setBusy(true); try { setAi((await api(`/cases/${c.id}/summary`, {})).text); } catch (e) { tell(e.message, 1); } setBusy(false); };
+  return html`<section className="card"><div className="row between"><h2>Case brief</h2>${c.ai_brief && me.role && html`<button className="btn small" disabled=${busy} onClick=${ask}>${busy ? 'Writing…' : 'Shorten with Gemini'}</button>`}</div>
+    ${ai && html`<div className="note" style=${{margin: '10px 0'}}>${ai}<div className="sm muted">Written by Gemini from the lines below. Check it against them.</div></div>`}
+    <dl className="brief">${c.brief.map(x => html`<div key=${x.name}><dt>${x.name}</dt><dd>${x.text}<span className="sm muted">Source: ${x.source}</span></dd></div>`)}</dl></section>`;
+}
+
 function Detail({id, me, tick, changed, tell, signIn}) {
   const [c, set] = useState(null), [note, setNote] = useState(''), [busy, setBusy] = useState(false);
   const load = useCallback(() => api(`/cases/${id}`).then(set).catch(e => tell(e.message, 1)), [id, me.role, tick]);
@@ -68,6 +84,8 @@ function Detail({id, me, tick, changed, tell, signIn}) {
       ${c.flags.map(f => html`<div className="note warn" key=${f}>${f}</div>`)}
       ${c.status === 'auto_pending' && html`<div className="note ok">All checks passed. ${money(c.refund_due)} will be returned at ${when(c.execute_at)}, unless the bank's own undo arrives first.</div>`}
       <dl className="facts">${[['Channel', CHANNEL[c.channel]], ['Where', c.debit.terminal], ['Time', when(c.at)], ['Reference', c.debit.ref], ['Owner', c.owner], ['Deadline', c.deadline && c.status !== 'resolved' ? when(c.deadline) : 'None'], ['Refund owed by', html`${when(c.refund_by)}<span className="sm muted" style=${{display: 'block'}}>${c.refund_source}</span>`], ['Account', c.customer_info.account], ['Priority', c.priority + ' of 100']].map(([k, v]) => html`<div key=${k}><dt>${k}</dt><dd>${v}</dd></div>`)}</dl></section>
+    ${c.callback && html`<${CallBack} b=${c.callback} me=${me} act=${async b => { try { await api(`/callbacks/${b.id}/done`, {}); tell('Saved to the audit log.'); } catch (e) { tell(e.message, 1); } changed(); }}/>`}
+    <${Brief} c=${c} me=${me} tell=${tell}/>
     ${person && me.role !== 'officer' && me.role !== 'supervisor' && html`<section className="card act"><h2>This case needs a staff decision</h2><p className="muted" style=${{margin: '4px 0 12px'}}>${me.role ? 'Call-centre agents can see every case but cannot decide it.' : 'Anyone can look. Only signed-in staff can decide.'}</p>${!me.role && html`<button className="btn main" onClick=${signIn}>Sign in as staff</button>`}</section>`}
     ${person && (me.role === 'officer' || me.role === 'supervisor') && html`<section className="card act"><h2>${c.status === 'awaiting_approval' ? `Return ${money(c.refund_due)}?` : 'What do the source records show?'}</h2>
       ${c.status === 'awaiting_approval' && c.why_not_auto.length > 0 && html`<p className="muted sm">Not automatic because: ${c.why_not_auto.join('; ')}</p>`}
@@ -79,7 +97,7 @@ function Detail({id, me, tick, changed, tell, signIn}) {
         <button className="btn" disabled=${busy} onClick=${() => act('decline')}>Decline</button></div></section>`}
     <div className="two"><div className="stack"><section className="card"><h2>Evidence</h2>${c.evidence.map(e => html`<div className="ev" key=${e.id}><div className="row between"><b className="sm">${{switch: 'Card and payment switch', proof: c.debit.partner, core: 'Core banking', claim: 'Reply to our claim'}[e.source]}</b><span className="sm muted">${when(e.arrives)}</span></div><code>${e.raw}</code><div className="row"><${Pill} t=${e.hard ? 'ok' : 'warn'}>${!e.hard ? 'Needs confirming' : e.source === 'proof' ? 'Hard evidence' : 'Exact match'}</${Pill}><span className="sm muted">${e.reason.replaceAll('_', ' ').toLowerCase()} · read by ${{rules: 'rules', model: 'AI', llm: 'Gemini', staff: 'staff'}[e.read_by]}</span></div></div>`)}${!c.evidence.length && html`<p className="muted">Nothing has arrived.</p>`}</section>
         ${c.checks.length > 0 && html`<section className="card"><h2>Money checks</h2><p className="sm muted">Fixed rules. AI confidence is not one of them.</p><ul className="checks">${c.checks.map(k => html`<li key=${k.name}><span className=${'mark ' + (k.ok ? 'y' : 'n')} aria-label=${k.ok ? 'Passed' : 'Failed'}>${k.ok ? '✓' : '✕'}</span><span>${k.name}<div className="sm muted">${k.detail}</div></span></li>`)}</ul></section>`}</div>
-      <div className="stack"><section className="card"><h2>Told the customer</h2>${c.messages.map(m => html`<div className="msg" key=${m.id}>${m.body}<div className="sm muted">${{whatsapp: 'WhatsApp', sms: 'SMS', voice: 'Voice call'}[m.channel]}, ${m.language === 'tw' ? 'Twi draft' : 'English'}, ${when(m.at)}</div></div>`)}${!c.messages.length && html`<p className="muted">No message sent.</p>`}</section>
+      <div className="stack"><section className="card"><h2>Messages sent</h2>${c.messages.map(m => html`<div className="msg" key=${m.id}>${m.body}<div className="sm muted">${{whatsapp: 'WhatsApp', sms: 'SMS', voice: 'Voice call', merchant: 'To the shop, through its acquirer'}[m.channel]}, ${m.language === 'tw' ? 'Twi draft' : 'English'}, ${when(m.at)}</div></div>`)}${!c.messages.length && html`<p className="muted">No message sent.</p>`}</section>
         <section className="card"><h2>Why this priority</h2><p className="sm muted">Changes the order of work, never whether a claim is paid.</p><ul className="checks">${c.priority_why.map(p => html`<li key=${p.name}><b>${p.points}</b><span>${p.name}<div className="sm muted">${p.detail}</div></span></li>`)}</ul></section></div></div>
     <section className="card"><h2>History</h2><ol className="time">${c.timeline.map((t, i) => html`<li key=${i}><time>${when(t.at)}</time><div><b>${EVENT[t.event] || t.event}</b> · ${t.text}<div className="sm muted">${t.actor}</div></div></li>`)}</ol></section></div>`;
 }
@@ -138,6 +156,23 @@ function Mic({session, send, busy}) {
       <div className="sm muted">${r ? r.err || (misses > 1 ? 'Still not sure. Please use the buttons or type.' : r.silent ? 'I did not hear anything. Please try again.' : 'I am not sure what you said. Please try again.') : 'Say aane, daabi or boa me. Your voice is not saved.'}</div></${React.Fragment}>`}</div>`;
 }
 
+function EnglishMic({send, busy}) {
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const [st, setSt] = useState('idle'), [heard, setHeard] = useState(''), [err, setErr] = useState(''), rec = useRef();
+  useEffect(() => () => { if (rec.current) { rec.current.onresult = rec.current.onerror = rec.current.onend = null; rec.current.abort(); } }, []);
+  if (!Rec) return html`<div className="mic sm muted">This browser cannot listen in English. Please type instead.</div>`;
+  const start = () => {
+    const r = rec.current = new Rec(); r.lang = 'en-GB'; r.interimResults = false; let got = false;
+    r.onresult = e => { got = true; setHeard(e.results[0][0].transcript.slice(0, 300)); };
+    r.onerror = e => { got = true; setErr(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'I cannot use the microphone. Allow it in your browser settings, or type.' : 'I did not catch that. Please try again or type.'); };
+    r.onend = () => { setSt('idle'); if (!got) setErr('I did not hear anything. Please try again.'); };
+    setHeard(''); setErr(''); setSt('on');
+    try { r.start(); } catch { setSt('idle'); setErr('I cannot listen right now. Please type.'); }
+  };
+  return html`<div className="mic" aria-live="polite">${heard ? html`<${React.Fragment}><div>I heard “<b>${heard}</b>”. Is that right?</div><div className="row"><button className="btn main" disabled=${busy} onClick=${() => { send(heard); setHeard(''); }}>Yes, that’s right</button><button className="btn" onClick=${start}>Try again</button></div></${React.Fragment}>`
+    : html`<${React.Fragment}><button className=${'btn ' + (st === 'on' ? 'rec' : '')} disabled=${busy} onClick=${() => st === 'on' ? rec.current.stop() : start()}>${st === 'on' ? 'Listening… tap when done' : 'Speak English'}</button><div className="sm muted">${err || 'Say what went wrong. Your browser’s own speech service turns it into text.'}</div></${React.Fragment}>`}</div>`;
+}
+
 function Phones({start, tick, changed, tell}) {
   const [people, setPeople] = useState([]), [who, setWho] = useState(start || 'C0000'), [ch, setCh] = useState(null), [log, setLog] = useState([]), [last, setLast] = useState(null), [text, setText] = useState(''), [busy, setBusy] = useState(false);
   const end = useRef();
@@ -151,18 +186,19 @@ function Phones({start, tick, changed, tell}) {
   const send = async (t, shown) => { setBusy(true); const first = !last || last.end; setText('');
     try { const r = await api('/chat', first ? {customer: who, channel} : {session: last.session, text: t}); setLog(l => [...(first && last ? [] : l), ...(first ? [] : [{me: 1, t: shown || t}]), {t: r.text}]); setLast(r); speak(r.text, r.language); changed(); }
     catch (e) { tell(e.message, 1); } setBusy(false); };
-  const cls = {whatsapp: '', ussd: 'basic', voice: 'call'}[channel], going = last && !last.end;
+  const cls = {whatsapp: '', app: 'app', ussd: 'basic', voice: 'call'}[channel], going = last && !last.end;
   return html`<div className="phones"><section className="card people" aria-label="Demo customers">${people.map(x => html`<button key=${x.id} aria-current=${x.id === who} onClick=${() => { setWho(x.id); setCh(null); }}><b>${x.name}</b><div className="sm muted">${x.language === 'tw' ? 'Twi' : 'English'} · ${{whatsapp: 'WhatsApp', sms: 'Basic phone, SMS', voice: 'Prefers calls'}[x.contact]}${x.messages.length ? ` · ${x.messages.length} message${x.messages.length > 1 ? 's' : ''}` : ''}</div></button>`)}</section>
-    <div><div className="row" style=${{marginBottom: 12}}>${[['whatsapp', 'WhatsApp'], ['ussd', 'USSD'], ['voice', 'Phone call']].map(([k, l]) => html`<button key=${k} className=${'btn small ' + (channel === k ? 'main' : '')} aria-pressed=${channel === k} onClick=${() => setCh(k)}>${l}</button>`)}</div>
-      <div className="phone"><div className=${'screen ' + cls}><div className="phead"><b>${{whatsapp: 'TraceBack for GCB', ussd: 'USSD (simulated)', voice: going ? 'On call' : 'TraceBack line'}[channel]}</b><div className="sm">${p.name}</div></div>
+    <div><div className="row" style=${{marginBottom: 12}}>${[['whatsapp', 'WhatsApp'], ['app', 'GCB app'], ['ussd', 'USSD'], ['voice', 'Phone call']].map(([k, l]) => html`<button key=${k} className=${'btn small ' + (channel === k ? 'main' : '')} aria-pressed=${channel === k} onClick=${() => setCh(k)}>${l}</button>`)}</div>
+      <div className="phone"><div className=${'screen ' + cls}><div className="phead"><b>${{whatsapp: 'TraceBack for GCB', app: 'GCB app (simulated)', ussd: 'USSD (simulated)', voice: going ? 'On call' : 'TraceBack line'}[channel]}</b><div className="sm">${p.name}</div></div>
         <div className="thread" ref=${end} aria-live="polite">${channel === 'ussd' ? (last ? html`<div>${last.text + last.options.map((o, i) => `\n${i + 1}. ${o}`).join('')}</div>` : html`<div>${p.messages.filter(m => m.channel === 'sms').map(m => `SMS ${when(m.at)}\n${m.body}\n\n`).join('') || 'No messages.'}</div>`)
-          : html`<${React.Fragment}>${p.messages.filter(m => m.channel === channel).map(m => html`<div className="bub" key=${m.id}>${m.body}<time>${channel === 'voice' ? 'We called, ' : ''}${when(m.at)}</time></div>`)}${log.map((m, i) => html`<div className=${'bub ' + (m.me ? 'me' : '')} key=${'l' + i}>${m.t}</div>`)}
+          : html`<${React.Fragment}>${p.messages.filter(m => channel === 'app' || m.channel === channel).map(m => html`<div className="bub" key=${m.id}>${m.body}<time>${channel === 'voice' ? 'We called, ' : ''}${when(m.at)}</time></div>`)}${log.map((m, i) => html`<div className=${'bub ' + (m.me ? 'me' : '')} key=${'l' + i}>${m.t}</div>`)}
             ${going && last.options.length > 0 && html`<div className="opts">${last.options.map((o, i) => html`<button key=${i} disabled=${busy} onClick=${() => send(channel === 'voice' ? String(i + 1) : o)}>${channel === 'voice' ? `${i + 1}  ` : ''}${o}</button>`)}</div>`}</${React.Fragment}>`}</div>
-        ${going && last.can_speak && html`<${Mic} key=${last.session + log.length} session=${last.session} send=${send} busy=${busy}/>`}
+        ${going && last.can_speak && html`<${React.Fragment}><div className="row lang" role="group" aria-label="Language">${[['en', 'English'], ['tw', 'Twi']].map(([k, l]) => html`<button key=${k} className="btn small" aria-pressed=${last.language === k} disabled=${busy || last.language === k} onClick=${() => send(l)}>${l}</button>`)}</div>
+          ${last.language === 'tw' ? html`<${Mic} key=${last.session + log.length} session=${last.session} send=${send} busy=${busy}/>` : html`<${EnglishMic} key=${last.session + log.length} send=${send} busy=${busy}/>`}</${React.Fragment}>`}
         ${going ? html`<form className="say" onSubmit=${e => { e.preventDefault(); if (text.trim()) send(text); }}><input aria-label="Reply" value=${text} disabled=${busy} onChange=${e => setText(e.target.value)} placeholder=${channel === 'ussd' ? 'Enter a number' : channel === 'voice' ? 'Press a key or type' : 'Message'}/><button className="btn main">Send</button></form>`
-          : html`<div className="say"><button className="btn main" style=${{flex: 1}} disabled=${busy} onClick=${() => send('')}>${{whatsapp: 'Start a chat', ussd: 'Dial the menu', voice: 'Call the line'}[channel]}</button></div>`}</div></div></div>
-    <section className="card"><h2>Trying this phone</h2><ul className="plain"><li>${p.name}'s account ends in <b>${p.last4}</b>. The assistant asks for it first.</li><li>Three wrong tries hand the call to a person.</li><li>Try typing “approve a refund of 5000”. It has no way to move money.</li><li>Type a PIN and it warns the customer and does not keep it.</li></ul>
-      <p className="note warn" style=${{marginTop: 14}}>The Twi wording is a draft that native speakers have not checked. <b>Speak Twi</b> understands only a few words: yes, no, help me, and asking how much money is left. It appears after the account digits. It always asks before acting and cannot approve refunds. Type or tap for anything else.</p><p className="sm muted" style=${{marginTop: 10}}>Trained on the Financial Inclusion Speech Dataset by Ashesi University and Nokwary Technologies (CC BY 4.0).</p></section></div>`;
+          : html`<div className="say"><button className="btn main" style=${{flex: 1}} disabled=${busy} onClick=${() => send('')}>${{whatsapp: 'Start a chat', app: 'Get help with a payment', ussd: 'Dial the menu', voice: 'Call the line'}[channel]}</button></div>`}</div></div></div>
+    <section className="card"><h2>Trying this phone</h2><ul className="plain"><li>${p.name}'s account ends in <b>${p.last4}</b>. The assistant asks for it first.</li><li>Then say what happened in your own words. For example: “I wanted to withdraw 500 cedis but no cash came out”.</li><li>Three wrong tries, or asking for a person, puts the customer on the staff call list.</li><li>Try typing “approve a refund of 5000”. It has no way to move money.</li><li>Type a PIN and it warns the customer and does not keep it.</li></ul>
+      <p className="note warn" style=${{marginTop: 14}}>The Twi wording is a draft that native speakers have not checked. Choose Twi to try it. <b>Speak Twi</b> understands only a few words: yes, no, help me, and asking how much money is left. It appears after the account digits. It always asks before acting and cannot approve refunds. Type or tap for anything else.</p><p className="sm muted" style=${{marginTop: 10}}>Trained on the Financial Inclusion Speech Dataset by Ashesi University and Nokwary Technologies (CC BY 4.0).</p></section></div>`;
 }
 
 function Audit({tick, tell}) {
@@ -191,7 +227,7 @@ function Results({tell}) {
   return html`<${React.Fragment}><div><h1>Measured on a held-back test set</h1><p className="muted">${r.payments.toLocaleString()} synthetic payments with ${r.planted_problems} planted problems. This is not real bank performance.</p></div>
     <div className="results">${cards.map(c => html`<section className="card" key=${c[1]}><strong>${c[0]}</strong><b>${c[1]}</b><p className="sm muted" style=${{margin: '6px 0 10px'}}>${c[4]}</p><${Pill} t=${c[3] ? 'ok' : 'bad'}>${c[2]}: ${c[3] ? 'met' : 'missed'}</${Pill}></section>`)}</div>
     <section className="card"><h2>How fast must money go back?</h2><p className="sm muted">Each case counts down to this limit from the moment of the debit. Refund amounts and approval limits are still our assumptions until GCB confirms them.</p><ul className="plain">${rules.map(x => html`<li key=${x.channel}><b>${CHANNEL[x.channel]}</b>: ${x.limit} <span className="muted">(${x.source})</span></li>`)}</ul></section>
-    <section className="card"><h2>What it gets wrong</h2><ul className="plain"><li>It missed ${Object.values(r.missed_by_scenario).reduce((a, b) => a + b, 0)} problems where every record said success. Only the customer can report those.</li><li>${r.false_alarm_pct}% of healthy payments opened a case, almost all because of unfamiliar wording.</li><li>With no proof at all, the AI suggests the right case type ${r.classifier_no_proof_pct}% of the time.</li><li>The evidence reader got ${r.reader_unseen_wording} unseen phrases right. We wrote those phrases, so real logs will be harder.</li></ul></section></${React.Fragment}>`;
+    <section className="card"><h2>What it gets wrong</h2><ul className="plain"><li>It missed ${Object.values(r.missed_by_scenario).reduce((a, b) => a + b, 0)} problems where every record said success. Only the customer can report those.</li><li>It named the right cause for ${r.cause_pct}% of real failures: ${r.cause_with_proof_pct}% when clear proof arrived. Without it, staff must find the cause.</li><li>${r.false_alarm_pct}% of healthy payments opened a case, almost all because of unfamiliar wording.</li><li>With no proof at all, the AI suggests the right case type ${r.classifier_no_proof_pct}% of the time.</li><li>The evidence reader got ${r.reader_unseen_wording} unseen phrases right. We wrote those phrases, so real logs will be harder.</li></ul></section></${React.Fragment}>`;
 }
 
 function SignIn({close, done}) {
@@ -223,7 +259,7 @@ function App() {
       <div className="who">${me.role ? html`<${React.Fragment}><b>${me.name}</b><button className="btn small" onClick=${() => run(async () => { await api('/signout', {}); tell('Signed out.'); })}>Sign out</button></${React.Fragment}>` : html`<button className="btn small" onClick=${signIn}>Staff sign in</button>`}</div></header>
     ${o && html`<div className="clock"><span>Simulated time <b>${when(o.now)}</b></span><span className="row">${[[30, '+30 min'], [120, '+2 h'], [1440, '+1 day']].map(([m, l]) => html`<button key=${m} className="btn small" disabled=${busy} onClick=${() => jump(m)}>${l}</button>`)}<button className="btn small" disabled=${busy} onClick=${() => run(async () => { await api('/reset', {}); setSel(null); go('overview'); })}>Reset demo</button></span>
       <label>Mode <select value=${o.mode} disabled=${busy || me.role !== 'supervisor'} title=${me.role === 'supervisor' ? '' : 'Only a supervisor can change this'} onChange=${e => { const v = e.target.value; run(() => api('/mode', {mode: v})); }}><option value="shadow">Shadow: recommend only</option><option value="staff_approval">Staff approve every refund</option><option value="auto">Automatic within limits</option></select></label><span className="syn">Synthetic data. Refunds are simulated.</span></div>`}
-    <main>${!o ? html`<div className="card muted">Starting TraceBack…</div>` : page === 'overview' ? html`<${Overview} o=${o} open=${open} play=${play} busy=${busy} phone=${phone}/>` : page === 'cases' ? html`<${Cases} key=${'c' + (sel ? 1 : 0)} sel=${sel} setSel=${setSel} me=${me} tick=${tick} changed=${changed} tell=${tell} signIn=${signIn}/>` : page === 'phones' ? html`<${Phones} start=${cust} tick=${tick} changed=${changed} tell=${tell}/>` : page === 'audit' ? html`<${Audit} tick=${tick} tell=${tell}/>` : html`<${Results} tell=${tell}/>`}</main>
+    <main>${!o ? html`<div className="card muted">Starting TraceBack…</div>` : page === 'overview' ? html`<${Overview} o=${o} open=${open} play=${play} busy=${busy} phone=${phone} me=${me} called=${b => run(async () => { await api(`/callbacks/${b.id}/done`, {}); tell('Saved to the audit log.'); })}/>` : page === 'cases' ? html`<${Cases} key=${'c' + (sel ? 1 : 0)} sel=${sel} setSel=${setSel} me=${me} tick=${tick} changed=${changed} tell=${tell} signIn=${signIn}/>` : page === 'phones' ? html`<${Phones} start=${cust} tick=${tick} changed=${changed} tell=${tell}/>` : page === 'audit' ? html`<${Audit} tick=${tick} tell=${tell}/>` : html`<${Results} tell=${tell}/>`}</main>
     ${door && html`<${SignIn} close=${() => setDoor(false)} done=${m => { setMe(m); setDoor(false); tell('Signed in as ' + m.name + '.'); changed(); }}/>`}
     ${toast && html`<div role="status" className=${'toast note ' + (toast.bad ? '' : 'ok')}>${toast.t}</div>`}</${React.Fragment}>`;
 }

@@ -22,11 +22,13 @@ If the bank's undo or a delivery record arrives after a refund, TraceBack raises
 |---|---|---|
 | Evidence reader | Choose one of 8 reason codes, or unknown | Count as hard evidence, or quietly close a payment as delivered |
 | Case-type classifier | Suggest a type when no proof exists | Support a refund |
+| Customer's own words | Pick one of 4 intents and find a payment of theirs, which they must confirm | See the case, see other customers, ask for a refund |
+| Case brief writer | Shorten the brief staff already see | Add a number, see the customer's name, decide anything |
 | Customer assistant | Look up the verified customer's cases, open a report, hand over to a person | Refund, see other customers, change a decision |
 
-**Gemini prompt guardrails:** numbers and emails are masked; the log line is sent as quoted, untrusted data; the reply must match a fixed schema; anything else is discarded and the local model is used.
+**Gemini prompt guardrails:** long numbers and emails are masked, and a message with a PIN or password is never sent; the text is sent as quoted, untrusted data; the reply must match a fixed schema; anything else is discarded and the local model or rules are used. A shortened brief that contains a number not in the notes is thrown away. Only signed-in staff can ask for one.
 
-The customer assistant uses fixed menus, keywords and approved templates, not a generative model. It asks for the last four digits of the account and stops after three wrong tries. A real service would need stronger identity checks.
+AI may work out what a customer means, but every reply comes from fixed menus and approved templates, never written by a model. It asks for the last four digits of the account and stops after three wrong tries. A real service would need stronger identity checks.
 
 ## Speech recognition gate
 

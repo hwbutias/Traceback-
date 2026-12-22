@@ -71,26 +71,43 @@ class GeminiReader:
             return self.fallback.read(source, raw)
         line = mask(raw)
         if line not in self.cache:
-            if time.monotonic() < self.paused_until:
+            got = self._guard(lambda: (self._ask(line),))
+            if not got:
                 return self.fallback.read(source, raw)
-            try:
-                self.cache[line] = self._ask(line)
-            except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
-                self.paused_until = time.monotonic() + 60       # do not hold up cases while Gemini is unwell
-                return self.fallback.read(source, raw)
+            self.cache[line] = got[0]
         got = self.cache[line]
         return (got[0], got[1], "llm") if got else None
+
+    @property
+    def on(self):
+        return bool(self.key and self.model)
+
+    def _guard(self, call):
+        """None when Gemini is off, resting or unwell, so callers use their fallback."""
+        if not self.on or time.monotonic() < self.paused_until:
+            return None
+        try:
+            return call()
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
+            self.paused_until = time.monotonic() + 60       # do not hold up cases while Gemini is unwell
+            return None
+
+    def try_ask(self, prompt, text, name, schema):
+        return self._guard(lambda: self._post(prompt, text, name, schema))
+
+    def _post(self, prompt, text, name, schema):
+        # Gemini's OpenAI-compatible endpoint, which takes the key as a standard bearer token.
+        r = self.client.post("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                             headers={"Authorization": f"Bearer {self.key}"},
+                             json={"model": self.model, "messages": [{"role": "user", "content": prompt + json.dumps(text)}],
+                                   "response_format": {"type": "json_schema", "json_schema": {"name": name, "schema": schema}}})
+        r.raise_for_status()
+        return json.loads(r.json()["choices"][0]["message"]["content"])
 
     def _ask(self, line):
         schema = {"type": "object", "required": ["reason", "confidence"], "properties": {
             "reason": {"type": "string", "enum": READABLE + ["UNKNOWN"]}, "confidence": {"type": "number"}}}
-        # Gemini's OpenAI-compatible endpoint, which takes the key as a standard bearer token.
-        r = self.client.post("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-                             headers={"Authorization": f"Bearer {self.key}"},
-                             json={"model": self.model, "messages": [{"role": "user", "content": self.PROMPT + json.dumps(line)}],
-                                   "response_format": {"type": "json_schema", "json_schema": {"name": "reading", "schema": schema}}})
-        r.raise_for_status()
-        out = json.loads(r.json()["choices"][0]["message"]["content"])
+        out = self._post(self.PROMPT, line, "reading", schema)
         conf = float(out["confidence"])
         if out["reason"] not in READABLE or not 0 <= conf <= 1:
             return None

@@ -44,6 +44,7 @@ class Engine:
         self.case_of: dict[str, str] = {}
         self.refunded: dict[str, tuple] = {}     # debit id -> (at, amount, automatic)
         self.sent: set[tuple] = set()
+        self.callbacks: list[dict] = []
 
     # ---------- intake and matching ----------
     def add_debit(self, d: Debit):
@@ -179,7 +180,9 @@ class Engine:
             out = settle(HOLD, proof_pending or pending)
         elif self.classifier:
             kind, p = self.classifier.predict(d, self.evidence[d.id])
-            out = (kind, "No proof has arrived. Suggested from similar cases.", round(p, 2), "model")
+            sw = [e.reason for e in self.evidence[d.id] if e.source == "switch" and REASONS[e.reason][0] != "ok"]
+            likely = f"{REASONS[sw[-1]][1]}, and no proof has arrived" if sw and sw[-1] != "UNKNOWN" else "No proof has arrived"
+            out = (kind, likely, round(p, 2), "model")
         else:
             out = (UNDETERMINED, "No proof has arrived yet", 0.0, "none")
         if c.origin == "customer_report" and out[0] == DELIVERED:
@@ -248,6 +251,7 @@ class Engine:
         if c.type == DELIVERED and c.basis == "evidence" and any(e.hard for e in g["delivered"]):
             self._set(c, now, "send_proof", owner)
             self._message(c, "proof", now)
+            self._tell_merchant(c, now)
             return self._resolve(c, now, "proof_sent", SYSTEM, "Sent the customer proof that the payment completed.")
         if c.type == HOLD and c.basis == "evidence":
             c.status = "monitoring"
@@ -487,6 +491,42 @@ class Engine:
         body = messages.render(stage, cust.language, c.debit, c.id, c.refund_due, cust.contact)
         self.store.add_message(c.id, cust.id, cust.contact, cust.language, stage, body, now)
         self._note(c, now, SYSTEM, "customer_told", f"{cust.contact} · {stage.replace('_', ' ')}")
+
+    def _tell_merchant(self, c, now):
+        """The shop also saw a failure, so it gets the same proof, without the customer's name or account."""
+        if c.debit.family != "merchant" or (c.id, "merchant_proof") in self.sent or self.rules.mode == "shadow":
+            return
+        self.sent.add((c.id, "merchant_proof"))
+        self.store.add_message(c.id, "MERCHANT", "merchant", "en", "merchant_proof", messages.merchant_proof(c.debit, c.id), now)
+        self._note(c, now, SYSTEM, "merchant_told", f"Proof sent to {c.debit.terminal} through {c.debit.partner}")
+
+    # ---------- customers who asked for a person ----------
+    def ask_for_person(self, customer, channel, now, case_id="", verified=True):
+        """Puts the customer on the staff call list, once, with their case attached."""
+        old = next((b for b in self.callbacks if b["customer"] == customer and not b["done_by"]), None)
+        if old:
+            old["case"] = old["case"] or case_id
+            old["verified"] = old["verified"] or verified
+            return old
+        b = {"id": len(self.callbacks) + 1, "customer": customer, "channel": channel, "at": now, "case": case_id, "verified": verified, "done_by": ""}
+        self.callbacks.append(b)
+        if case_id:
+            self._note(self.cases[case_id], now, "Assistant", "person_asked", "The customer asked to speak to a person.")
+            self._save(self.cases[case_id])
+        else:
+            self.store.log(now, "Assistant", "person_asked", None, text="A customer asked to speak to a person.", customer=customer)
+        return b
+
+    def called_back(self, bid, who, now):
+        b = next((b for b in self.callbacks if b["id"] == bid and not b["done_by"]), None)
+        if not b:
+            raise NotAllowed("That call is already done.")
+        b["done_by"] = who
+        if b["case"]:
+            self._note(self.cases[b["case"]], now, who, "called_back", "Staff called the customer.")
+            self._save(self.cases[b["case"]])
+        else:
+            self.store.log(now, who, "called_back", None, text="Staff called the customer.", customer=b["customer"])
 
     def _note(self, c, now, actor, event, text, **data):
         c.timeline.append({"at": now.isoformat(), "actor": actor, "event": event, "text": text})
