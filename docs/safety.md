@@ -32,7 +32,9 @@ The customer assistant uses fixed menus, keywords and approved templates, not a 
 
 Before Twi speech goes live: at least 90% of amounts, dates and yes/no answers understood correctly in tests with native speakers, including phone-quality audio. Below that, callers use the keypad. The assistant always repeats the amount and time back for confirmation.
 
-**First test:** our own recogniser passed for yes, no, balance, help and two fixed amounts, on recorded speech made to sound like a phone call. Dates, other amounts and real calls are untested, so the keypad stays. See [the speech test](../speech/README.md).
+**First test:** our own recogniser passed for yes, no, balance, help and two fixed amounts, on recorded speech made to sound like a phone call. Dates, other amounts and real calls are untested, so the keypad stays.
+
+**In the app:** voice works only after the account check, never acts until the customer confirms what was heard, and leads to the same assistant as typing, which cannot move money. Recordings are read in memory and not stored. See [the speech test](../speech/README.md).
 
 ## Personal data
 

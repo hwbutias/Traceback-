@@ -1,6 +1,9 @@
+import io
 import json
+import wave
 
 import httpx
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -191,3 +194,44 @@ def test_accounts_fail_closed_expire_and_slow_down_guessing():
     assert s.sign_in("supervisor", "a-long-password", "c")      # someone else is not locked out
     t[0] = 301; assert s.sign_in("supervisor", "a-long-password", "b")
     t[0] = 8 * 3600 + 1; assert s.who(k) is None and s.who(None) is None
+
+
+def wav(a, rate=16000):
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes((np.clip(a, -1, 1) * 32767).astype("<i2").tobytes())
+    return b.getvalue()
+
+
+def test_voice_is_not_fooled_by_noise_or_silence():
+    noise = np.random.default_rng(1).normal(0, .02, 32000)
+    assert web.twi.hear(wav(np.zeros(32000)))[0] == "silence"
+    for rate in (8000, 16000, 44100, 48000):
+        assert web.twi.hear(wav(noise, rate))[0] == "unsure"
+
+
+def test_voice_needs_a_verified_customer_and_good_audio():
+    ok = wav(np.random.default_rng(1).normal(0, .02, 32000))
+    s = c.post("/api/chat", json={"customer": "C0000"}).json()
+    assert not s["can_speak"] and c.post("/api/voice/" + s["session"], content=ok).status_code == 409
+    assert c.post("/api/voice/nobody", content=ok).status_code == 409
+    v = "/api/voice/" + chat("C0000", "4417")["session"]
+    assert c.post(v, content=ok).json()["heard"] == ""
+    for bad in (b"", b"not audio", b"RIFF" + b"0" * 60, wav(np.zeros(100)), wav(np.zeros(16000 * 9))):
+        assert c.post(v, content=bad).status_code == 400
+    assert c.post(v, content=b"0" * 1_700_000).status_code == 413
+
+
+def test_voice_only_suggests_and_the_customer_decides(monkeypatch):
+    web.world.reset(); play("ama")
+    s = chat("C0000", "4417"); v = "/api/voice/" + s["session"]; ok = wav(np.zeros(16000))
+    before, state = len(web.world.store.get_audit(limit=10**6)), dict(web.world.assistant.sessions[s["session"]])
+    for k, say_ in (("yes", "aane"), ("no", "daabi"), ("help", "obi"), ("balance", "balance"), ("five", ""), ("unsure", "")):
+        monkeypatch.setattr(web.twi, "hear", lambda b, k=k: (k, .9))
+        assert c.post(v, content=ok).json()["say"] == say_
+    assert len(web.world.store.get_audit(limit=10**6)) == before and web.world.assistant.sessions[s["session"]] == state
+    r = say(s, "aane"); assert "TB-" in r["text"]                       # confirmed: same path as typing
+    monkeypatch.setattr(web.twi, "hear", lambda b: ("yes", .99))
+    assert c.post(v, content=ok).json()["say"] == ""                    # no yes or no question is open now
+    assert say(s, "balance")["text"] == S["en"]["limits"]
+    say(s, "obi"); assert c.post(v, content=ok).status_code == 409      # handed over, so voice stops

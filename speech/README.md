@@ -2,7 +2,7 @@
 
 **Question:** can any available tool understand Twi customers well enough to use? Our rule, set beforehand in `docs/safety.md`, is at least 90%.
 
-**Answer:** no ready-made tool we tested passed at phone quality. A small recogniser we trained for six banking commands did. It is not connected to the app yet.
+**Answer:** no ready-made tool we tested passed at phone quality. A small recogniser we trained for six banking commands did. It runs behind the **Speak Twi** button in `tbengine/voice.py`, which gives the same answers as the trained network.
 
 ## Results at phone quality
 
@@ -37,7 +37,7 @@ In this set no tool mixed up yes and no.
 - Phrases it had never heard, wrongly taken as a command: 1.0%, and as "yes": 0.54%. The usual cause was "Nsuo" (water).
 - For one speaker in ten, it understood 87% or less.
 
-"Understood" counts its best guess. In use, guesses under 65% confidence would be asked again.
+"Understood" counts its best guess. In use, guesses under 65% confidence are asked again, and the customer confirms every command before anything happens. Amounts are not used in the app.
 
 ## Not proven
 
@@ -50,6 +50,6 @@ In this set no tool mixed up yes and no.
 
 Data: Financial Inclusion Speech Dataset, Ashesi University and Nokwary Technologies, funded by Lacuna Fund, https://github.com/Ashesi-Org/Financial-Inclusion-Speech-Dataset (licence: CC BY 4.0). Asante and Akuapem Twi. No recordings are stored here.
 
-A 281,000-parameter convolutional network over 40 mel bands, trained on 19,438 examples. The confidence cut-off was chosen on separate validation speakers. `commands.npz` holds the weights (about 1 MB).
+A 281,000-parameter convolutional network over 40 mel bands, trained on 19,438 examples. The confidence cut-off was chosen on separate validation speakers. `tbengine/twi_commands.npz` holds the weights (about 1 MB).
 
 These are the experiment scripts as run, in this order: `prep.py`, `asr.py` and `gem.py` (other tools), `score.py`, `feats.py`, `train.py`, `big.py`, `final.py`. They expect the dataset's parquet files in the working folder and need torch, transformers, librosa, pyarrow, scipy and soundfile, which the app does not.

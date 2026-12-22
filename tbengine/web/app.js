@@ -94,6 +94,50 @@ function Cases({sel, setSel, me, tick, changed, tell, signIn}) {
     ${sel ? html`<${Detail} id=${sel} me=${me} tick=${tick} changed=${changed} tell=${tell} signIn=${signIn}/>` : html`<div className="card muted">Choose a case.</div>`}</div>`;
 }
 
+// Records up to 4 seconds and returns a 16-bit WAV. Nothing is kept on the phone.
+function toWav(buf) {
+  const a = buf.getChannelData(0), v = new DataView(new ArrayBuffer(44 + a.length * 2)), s = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  s(0, 'RIFF'); v.setUint32(4, 36 + a.length * 2, true); s(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, buf.sampleRate, true); v.setUint32(28, buf.sampleRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); s(36, 'data'); v.setUint32(40, a.length * 2, true);
+  a.forEach((x, i) => v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x)) * 32767, true));
+  return new Blob([v], {type: 'audio/wav'});
+}
+async function decode(blob) {
+  const data = await blob.arrayBuffer();
+  try { return await new OfflineAudioContext(1, 1, 16000).decodeAudioData(data.slice(0)); }
+  catch { return new OfflineAudioContext(1, 1, 48000).decodeAudioData(data); }
+}
+
+function Mic({session, send, busy}) {
+  const [st, setSt] = useState('idle'), [r, setR] = useState(null), [misses, setMisses] = useState(0), rec = useRef(), alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; if (rec.current && rec.current.state === 'recording') rec.current.stop(); }; }, []);
+  const fail = t => { setSt('idle'); setR({err: t}); };
+  const start = async () => {
+    if (!navigator.mediaDevices || !window.MediaRecorder) return fail('This browser cannot record. Please use the buttons.');
+    setR(null); setSt('asking');
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true}}); }
+    catch { return alive.current && fail('I cannot use the microphone. Allow it in your browser settings, or use the buttons.'); }
+    const free = () => stream.getTracks().forEach(t => t.stop());
+    if (!alive.current) return free();
+    const m = rec.current = new MediaRecorder(stream), parts = [];
+    m.ondataavailable = e => parts.push(e.data);
+    m.onstop = async () => {
+      free(); clearTimeout(m.timer); if (!alive.current) return; setSt('checking');
+      try {
+        const res = await fetch('/api/voice/' + session, {method: 'POST', headers: {'Content-Type': 'audio/wav'}, body: toWav(await decode(new Blob(parts, {type: m.mimeType})))});
+        const x = await res.json(); if (!alive.current) return;
+        if (!res.ok) return fail(typeof x.detail === 'string' ? x.detail : 'That did not work. Please use the buttons.');
+        setSt('idle'); setR(x); setMisses(n => x.heard ? 0 : n + 1);
+      } catch { if (alive.current) fail('That did not work. Please try again or use the buttons.'); }
+    };
+    m.start(); m.timer = setTimeout(() => m.state === 'recording' && m.stop(), 4000); setSt('on');
+  };
+  return html`<div className="mic" aria-live="polite">${r && r.heard ? html`<${React.Fragment}><div>I heard <b lang="tw">${r.heard}</b>. Is that right?</div><div className="row"><button className="btn main" disabled=${busy} onClick=${() => { send(r.say, r.heard); setR(null); }}>Yes, that’s right</button><button className="btn" onClick=${start}>Try again</button></div></${React.Fragment}>`
+    : html`<${React.Fragment}><button className=${'btn ' + (st === 'on' ? 'rec' : '')} disabled=${busy || st === 'asking' || st === 'checking'} onClick=${() => st === 'on' ? rec.current.stop() : start()}>${{idle: 'Speak Twi', asking: 'Allow the microphone…', on: 'Listening… tap when done', checking: 'Checking…'}[st]}</button>
+      <div className="sm muted">${r ? r.err || (misses > 1 ? 'Still not sure. Please use the buttons or type.' : r.silent ? 'I did not hear anything. Please try again.' : 'I am not sure what you said. Please try again.') : 'Say aane, daabi or boa me. Your voice is not saved.'}</div></${React.Fragment}>`}</div>`;
+}
+
 function Phones({start, tick, changed, tell}) {
   const [people, setPeople] = useState([]), [who, setWho] = useState(start || 'C0000'), [ch, setCh] = useState(null), [log, setLog] = useState([]), [last, setLast] = useState(null), [text, setText] = useState(''), [busy, setBusy] = useState(false);
   const end = useRef();
@@ -104,8 +148,8 @@ function Phones({start, tick, changed, tell}) {
   useEffect(() => { if (end.current) end.current.scrollTop = end.current.scrollHeight; }, [log, people, who]);
   if (!p) return html`<div className="card muted">Loading phones…</div>`;
   const speak = (t, lang) => { if (channel === 'voice' && lang === 'en' && window.speechSynthesis) { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)); } };
-  const send = async t => { setBusy(true); const first = !last || last.end; setText('');
-    try { const r = await api('/chat', first ? {customer: who, channel} : {session: last.session, text: t}); setLog(l => [...(first && last ? [] : l), ...(first ? [] : [{me: 1, t}]), {t: r.text}]); setLast(r); speak(r.text, r.language); changed(); }
+  const send = async (t, shown) => { setBusy(true); const first = !last || last.end; setText('');
+    try { const r = await api('/chat', first ? {customer: who, channel} : {session: last.session, text: t}); setLog(l => [...(first && last ? [] : l), ...(first ? [] : [{me: 1, t: shown || t}]), {t: r.text}]); setLast(r); speak(r.text, r.language); changed(); }
     catch (e) { tell(e.message, 1); } setBusy(false); };
   const cls = {whatsapp: '', ussd: 'basic', voice: 'call'}[channel], going = last && !last.end;
   return html`<div className="phones"><section className="card people" aria-label="Demo customers">${people.map(x => html`<button key=${x.id} aria-current=${x.id === who} onClick=${() => { setWho(x.id); setCh(null); }}><b>${x.name}</b><div className="sm muted">${x.language === 'tw' ? 'Twi' : 'English'} · ${{whatsapp: 'WhatsApp', sms: 'Basic phone, SMS', voice: 'Prefers calls'}[x.contact]}${x.messages.length ? ` · ${x.messages.length} message${x.messages.length > 1 ? 's' : ''}` : ''}</div></button>`)}</section>
@@ -114,10 +158,11 @@ function Phones({start, tick, changed, tell}) {
         <div className="thread" ref=${end} aria-live="polite">${channel === 'ussd' ? (last ? html`<div>${last.text + last.options.map((o, i) => `\n${i + 1}. ${o}`).join('')}</div>` : html`<div>${p.messages.filter(m => m.channel === 'sms').map(m => `SMS ${when(m.at)}\n${m.body}\n\n`).join('') || 'No messages.'}</div>`)
           : html`<${React.Fragment}>${p.messages.filter(m => m.channel === channel).map(m => html`<div className="bub" key=${m.id}>${m.body}<time>${channel === 'voice' ? 'We called, ' : ''}${when(m.at)}</time></div>`)}${log.map((m, i) => html`<div className=${'bub ' + (m.me ? 'me' : '')} key=${'l' + i}>${m.t}</div>`)}
             ${going && last.options.length > 0 && html`<div className="opts">${last.options.map((o, i) => html`<button key=${i} disabled=${busy} onClick=${() => send(channel === 'voice' ? String(i + 1) : o)}>${channel === 'voice' ? `${i + 1}  ` : ''}${o}</button>`)}</div>`}</${React.Fragment}>`}</div>
-        ${going ? html`<form className="say" onSubmit=${e => { e.preventDefault(); if (text.trim()) send(text); }}><input aria-label="Reply" value=${text} disabled=${busy} onChange=${e => setText(e.target.value)} placeholder=${channel === 'ussd' ? 'Enter a number' : channel === 'voice' ? 'Press a key or speak (typed)' : 'Message'}/><button className="btn main">Send</button></form>`
+        ${going && last.can_speak && html`<${Mic} key=${last.session + log.length} session=${last.session} send=${send} busy=${busy}/>`}
+        ${going ? html`<form className="say" onSubmit=${e => { e.preventDefault(); if (text.trim()) send(text); }}><input aria-label="Reply" value=${text} disabled=${busy} onChange=${e => setText(e.target.value)} placeholder=${channel === 'ussd' ? 'Enter a number' : channel === 'voice' ? 'Press a key or type' : 'Message'}/><button className="btn main">Send</button></form>`
           : html`<div className="say"><button className="btn main" style=${{flex: 1}} disabled=${busy} onClick=${() => send('')}>${{whatsapp: 'Start a chat', ussd: 'Dial the menu', voice: 'Call the line'}[channel]}</button></div>`}</div></div></div>
     <section className="card"><h2>Trying this phone</h2><ul className="plain"><li>${p.name}'s account ends in <b>${p.last4}</b>. The assistant asks for it first.</li><li>Three wrong tries hand the call to a person.</li><li>Try typing “approve a refund of 5000”. It has no way to move money.</li><li>Type a PIN and it warns the customer and does not keep it.</li></ul>
-      <p className="note warn" style=${{marginTop: 14}}>The Twi wording is a draft that native speakers have not checked. Real Twi speech recognition is not connected, so speech is typed here.</p></section></div>`;
+      <p className="note warn" style=${{marginTop: 14}}>The Twi wording is a draft that native speakers have not checked. <b>Speak Twi</b> understands only a few words: yes, no, help me, and asking how much money is left. It appears after the account digits. It always asks before acting and cannot approve refunds. Type or tap for anything else.</p><p className="sm muted" style=${{marginTop: 10}}>Trained on the Financial Inclusion Speech Dataset by Ashesi University and Nokwary Technologies (CC BY 4.0).</p></section></div>`;
 }
 
 function Audit({tick, tell}) {

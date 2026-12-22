@@ -64,6 +64,10 @@ WORDS = {
 }
 
 
+# Amounts are recognised but not used: only 5 and 10 cedis were ever tested.
+SPOKEN = {"yes": "Aane (yes)", "no": "Daabi (no)", "help": "Boa me (help me)", "balance": "Me sika no aka sɛn (how much money is left)"}
+
+
 class Assistant:
     def __init__(self, engine):
         self.e, self.sessions = engine, {}
@@ -101,6 +105,15 @@ class Assistant:
             s["lang"] = "tw" if found == "twi" else "en"
             return self._out(sid, "lang", menu=True)
         return self._out(sid, "limits", menu=True)
+
+    def spoken(self, sid, heard):
+        """What a recognised command would mean here, for the customer to confirm. Changes nothing."""
+        s = self.sessions.get(sid)
+        if not s or s["state"] != "open" or s["channel"] == "ussd":
+            return None
+        if heard in ("yes", "no") and heard not in {a[0] for _, a in s["choices"]}:
+            return {"heard": "", "say": ""}         # nobody asked a yes or no question
+        return {"heard": SPOKEN.get(heard, ""), "say": {"yes": "aane", "no": "daabi", "help": "obi", "balance": "balance"}.get(heard, "")}
 
     def _verify(self, sid, s, text, now):
         if re.sub(r"\D", "", text) == s["cust"].account[-4:]:
@@ -181,7 +194,8 @@ class Assistant:
         labels = [k for k, _ in s["choices"]]
         if s["channel"] == "ussd":           # basic phones: plain letters
             return self._screen(sid, s, text.translate(SHORT), s["choices"], end)
-        return {"session": sid, "text": text, "options": labels, "end": end, "language": s["lang"]}
+        return {"session": sid, "text": text, "options": labels, "end": end, "language": s["lang"],
+                "can_speak": s["state"] == "open"}
 
     def _screen(self, sid, s, text, choices, end):
         """A USSD screen holds 182 characters, so longer replies continue on a second screen."""

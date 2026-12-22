@@ -41,6 +41,7 @@ python -m tbengine.check_gemini         # live Gemini check, about a minute
 | AI | `ai.py` | Reads unfamiliar wording; suggests a case type when no proof exists |
 | Hotspots | `hotspots.py` | Finds ATMs, partners and hours failing more than normal |
 | Customer assistant | `assistant.py`, `messages.py` | WhatsApp, USSD and phone, English and draft Twi |
+| Spoken Twi commands | `voice.py` | Our own small recogniser. The customer confirms before anything happens. |
 | Records | `store.py` | Tamper-evident audit log; one refund per debit, enforced by the database |
 | Synthetic world | `generator.py`, `simulator.py` | Customers, payments, planted failures, simulated staff and partners |
 | Staff sign-in | `auth.py` | Sets who may decide a case |
@@ -53,7 +54,7 @@ See [where our rules come from](docs/ghana-rules.md), [failure types and ownersh
 - Staff sign-in uses three shared role accounts. A real bank needs one account per person and its own single sign-on. Visitors can read everything without signing in, so do not put real data here.
 - Open cases live in memory and the demo world is rebuilt at start-up.
 - The Twi has not been checked by native speakers.
-- WhatsApp, SMS, USSD and calls are simulated. Speech recognition is not connected; a [first Twi test](speech/README.md) is promising for simple commands.
+- WhatsApp, SMS, USSD and calls are simulated. Twi speech covers only a few commands (yes, no, help, how much is left), and has [not been tested on real calls](speech/README.md).
 - Gemini has had one small live check: `gemini-3.5-flash-lite` read 8 of 10 difficult phrases correctly, against 4 of 10 for the local model. We wrote the phrases, so real logs may differ. A free key allows few calls a minute; when calls fail, the local model takes over for a minute.
 - Refund deadlines for ATMs and cards follow published Bank of Ghana rules. Message formats, failure rates, refund amount limits and the manual-process baseline are our assumptions.
 

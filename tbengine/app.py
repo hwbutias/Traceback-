@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,6 +23,7 @@ from pydantic import BaseModel, Field
 from . import hotspots
 from .ai import CaseClassifier, GeminiReader, LocalReader
 from .assistant import Assistant
+from .voice import MAX_BYTES, BadAudio, TwiCommands
 from .auth import COOKIE, SESSION_SECONDS, STAFF, Staff, TooMany
 from .config import BankRules
 from .engine import Engine, NotAllowed
@@ -102,6 +104,7 @@ class World:
 
 world = World()
 staff = Staff()
+twi = TwiCommands()
 app = FastAPI(title="TraceBack")
 
 
@@ -304,6 +307,26 @@ def customers():
     with world.lock:
         return [{"id": c.id, "name": c.name, "language": c.language, "contact": c.contact, "last4": c.account[-4:],
                  "messages": world.store.get_messages(customer=c.id)} for c in (world.engine.customers[x.id] for x in CAST)]
+
+
+@app.post("/api/voice/{session}")
+async def voice(session: str, request: Request):
+    """Says what it thinks it heard. It never acts: the customer confirms, then uses /api/chat."""
+    with world.lock:
+        if not world.assistant.spoken(session, "help"):
+            raise HTTPException(409, "Start the chat and enter the last 4 digits first.")
+    blob = bytearray()
+    async for part in request.stream():
+        blob += part
+        if len(blob) > MAX_BYTES:
+            raise HTTPException(413, "That recording is too long.")
+    try:
+        heard, sure = await run_in_threadpool(twi.hear, bytes(blob))
+    except BadAudio as err:
+        raise HTTPException(400, str(err))
+    with world.lock:
+        out = world.assistant.spoken(session, heard)
+    return {"heard": "", "say": "", **(out or {}), "silent": heard == "silence", "confidence": round(sure, 2)}
 
 
 @app.post("/api/chat")
