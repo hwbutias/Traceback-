@@ -127,7 +127,7 @@ class World:
 world = World()
 staff = Staff()
 twi = TwiCommands()
-app = FastAPI(title="TraceBack", docs_url=None, redoc_url=None)      # those pages load scripts from another site
+app = FastAPI(title="TraceBack", docs_url=None, redoc_url=None, openapi_url=None)      # those pages load scripts from another site
 
 HEADERS = {
     # Only our own files may run or load, and no other site may show TraceBack inside its page.
@@ -291,9 +291,9 @@ def overview(role: str = Depends(viewer)):
                 "found_first": sum(1 for c in cs if c.origin == "detected"), "reported": sum(1 for c in cs if c.origin != "detected"),
                 "scores": live_scores(e, now), "high": len(high), "high_untaken": sum(1 for c in high if not c.assigned),
                 "high_late": sum(1 for c in high if c.pickup_missed),
-                "callbacks": calls() if role else [], "shared": e.shared[::-1][:6],
+                "callbacks": calls() if role else [], "shared": e.shared[::-1][:6] if role else [],
                 "alarms": sum(1 for c in cs if any("refund" in f for f in c.flags)),
-                "flow": [flow[k] for k in sorted(flow)], "hotspots": list(spots.values()),
+                "flow": [flow[k] for k in sorted(flow)], "hotspots": list(spots.values()) if role else [],
                 "queue": [brief(c) for c in sorted(needs, key=lambda c: (-c.priority, c.opened))[:5]] if role else [],
                 "stories": [{"key": k, "title": v[4], "look": v[5], "customer": v[0], "case": e.case_of.get(world.played.get(k, "")),
                              "played": k in world.played} for k, v in STORIES.items()],

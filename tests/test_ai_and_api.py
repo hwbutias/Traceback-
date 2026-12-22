@@ -504,3 +504,13 @@ def test_visitors_see_the_demo_but_not_customers_cases():
     assert seen["queue"] == seen["callbacks"] == [] and seen["cases"] == staff_sees["cases"] and seen["stories"]
     assert staff_sees["queue"] and staff_sees["callbacks"][0]["name"] == name
     assert c.get("/api/customers").status_code == c.get("/api/results").status_code == 200
+
+
+def test_visitors_see_totals_but_no_bank_records():
+    c.post("/api/reset"); start_story("visitor"); case = start_story("ama")["case"]
+    for path in ("/api/cases", f"/api/cases/{case}", "/api/audit", "/api/report"):
+        assert c.get(path).status_code == 401
+    o = c.get("/api/overview").json(); assert o["cases"] > 0
+    assert o["queue"] == o["callbacks"] == o["shared"] == o["hotspots"] == []
+    assert c.get("/openapi.json").status_code == 404
+    seen = as_["agent"].get("/api/overview").json(); assert seen["queue"] and seen["shared"] and seen["hotspots"]
