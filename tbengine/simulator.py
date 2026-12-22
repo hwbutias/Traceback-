@@ -23,6 +23,7 @@ class Simulator:
         self.capacity = staff * 5 / minutes_per_case      # cases per five-minute step
         self.credit = 0.0
         self.claimed: set[str] = set()
+        self.silent: set[str] = set()         # debits whose partner does not answer until somebody rings
 
     def _push(self, at, kind, item):
         self.n += 1
@@ -49,7 +50,7 @@ class Simulator:
 
     def _partners(self):
         for c in self.e.cases.values():
-            if c.claim == "sent" and c.id not in self.claimed:
+            if c.claim == "sent" and c.id not in self.claimed and c.debit.id not in self.silent:
                 self.claimed.add(c.id)
                 p = self.truth.get(c.debit.id)
                 ok = p is None or p.truth == REAL_FAILURE

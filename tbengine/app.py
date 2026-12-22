@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from . import hotspots
 from .ai import CaseClassifier, GeminiReader, LocalReader
-from .assistant import Assistant
+from .assistant import Assistant, stage_of
 from .voice import MAX_BYTES, BadAudio, TwiCommands
 from .auth import COOKIE, SESSION_SECONDS, STAFF, Staff, TooMany
 from .brief import shorten, write as write_brief
@@ -30,7 +30,7 @@ from .config import BankRules
 from .engine import Engine, NotAllowed
 from .listen import understand
 from .generator import Factory, make_customers, make_payments
-from .models import Customer
+from .models import REAL_FAILURE, Customer
 from .simulator import Simulator
 from .store import Store
 
@@ -42,7 +42,9 @@ CAST = [Customer("C0000", "Ama Mensah", "0990000000", "1000004417", "en", "whats
         Customer("C0004", "Esi Quaye", "0990000004", "1000005519", "en", "whatsapp", 80000),
         Customer("C0005", "Kwame Asante", "0990000005", "1000006641", "tw", "sms", 20000),
         Customer("C0006", "Selorm Agbeko", "0990000006", "1000002293", "en", "whatsapp", 30000),
-        Customer("C0007", "Efua Lartey", "0990000007", "1000009934", "tw", "whatsapp", 10000)]
+        Customer("C0007", "Efua Lartey", "0990000007", "1000009934", "tw", "whatsapp", 10000),
+        Customer("C0008", "Abena Owusu", "0990000008", "1000003081", "en", "whatsapp", 20000),
+        Customer("C0009", "Kojo Ansah", "0990000009", "1000006175", "en", "whatsapp", 30000)]
 # key -> (customer, channel, engine scenario, GHS, title, what to look for, extra)
 STORIES = {
     "ama": ("C0000", "atm_own", "clear_failure", 500, "Ama's cash jams in the ATM", "Hard evidence, low value: refunded automatically after a safety wait", dict(terminal="GCB-ATM-Accra-1", balance=61000, switch="RC=00")),
@@ -53,6 +55,9 @@ STORIES = {
     "kwame": ("C0005", "transfer_wallet", "clear_failure", 200, "Kwame's wallet message is in unknown wording", "AI reads it, but a person must confirm before any money moves", dict(balance=21000, switch="RC=91")),
     "selorm": ("C0006", "atm_own", "clear_failure", 400, "Selorm's card works elsewhere six minutes later", "The scheduled refund is stopped at the last check", dict(terminal="GCB-ATM-Ho-1", balance=200000, switch="RC=00")),
     "efua": ("C0007", "atm_own", "silent_failure", 150, "Efua gets no cash, but every record says success", "Matching cannot see it. Open Efua's phone and report it", dict(terminal="GCB-ATM-Tamale-2", balance=17000)),
+    "abena": ("C0008", "atm_other", "clear_failure", 250, "Abena's claim gets no reply from the other bank", "Move the clock on two working days: an officer is told who to call", dict(terminal="Bank B ATM Kumasi", partner="Bank B", balance=60000, switch="RC=00")),
+    "kojo": ("C0009", "transfer_bank", "missing_proof", 400, "Kojo is charged twice for one transfer", "The second charge is spotted and sent to a person, never refunded automatically", dict(terminal="GCB app", partner="Bank A", payee="****4410", balance=160000, switch="RC=91")),
+    "visitor": ("", "", "", 0, "Another bank's customers fail on GCB's side", "GCB holds the proof, so it sends it to their bank without being asked"),
 }
 
 
@@ -87,6 +92,13 @@ class World:
             self.played = {}
 
     def play(self, key):
+        if key == "visitor":
+            with self.lock:
+                self.played[key] = ""
+                now = self.sim.now
+                self.engine.help_other_bank("ATM withdrawal", "Bank D", f"GHL{now:%m%d%H%M}1", "GCB-ATM-Takoradi-1", 30000, "DISP-ERR E21 NOTES JAMMED", now)
+                self.engine.help_other_bank("transfer to a GCB account", "Bank A", f"GIP{now:%m%d%H%M}2", "GCB account ****7731", 45000, "GIP STATUS=RJCT AC04 ACCOUNT CLOSED", now)
+            return {"case": None, "customer": None}
         cid, channel, scenario, ghs, *_, extra = STORIES[key]
         with self.lock:
             now, cust = self.sim.now, self.engine.customers[cid]
@@ -97,6 +109,11 @@ class World:
             if key == "selorm":
                 batch.append(self.factory.make(cust, "atm_own", now + timedelta(minutes=6), "normal", amount=30000, tidy=True,
                                                terminal="GCB-ATM-Ho-2", balance=160000))
+            if key == "kojo":
+                p = self.factory.make(cust, channel, now + timedelta(minutes=2), scenario, amount=ghs * 100, tidy=True, **extra)
+                batch = [self.factory.make(cust, channel, now + timedelta(seconds=20), "normal", amount=ghs * 100, tidy=True, **{**extra, "switch": "RC=00"}), p]
+            if key == "abena":
+                self.sim.silent.add(p.debit.id)
             self.sim.load(batch)
             self.sim.run_until(now + timedelta(minutes=35 if key == "selorm" else self.engine.rules.window_minutes[channel] + 5))
             case = self.engine.case_of.get(p.debit.id)
@@ -145,13 +162,14 @@ class Chat(BaseModel):
     customer: str = ""
     channel: Literal["whatsapp", "app", "ussd", "voice"] = "whatsapp"
     text: str = Field("", max_length=500)
+    debit: str = Field("", max_length=20)
 
 
 def brief(c):
     d = c.debit
     return {"id": c.id, "customer": world.engine.customers[d.customer].name, "channel": d.channel, "family": d.family, "amount": d.amount,
             "at": d.at, "type": c.type, "cause": c.cause, "confidence": c.confidence, "basis": c.basis, "status": c.status,
-            "action": c.action, "owner": c.owner, "deadline": c.deadline, "priority": c.priority, "escalated": c.escalated,
+            "action": c.action, "owner": c.owner, "deadline": c.deadline, "priority": c.priority, "band": world.engine.rules.band(c.priority), "urgent": c.urgent, "escalated": c.escalated,
             "flags": c.flags, "resolution": c.resolution, "resolved": c.resolved, "origin": c.origin, "opened": c.opened}
 
 
@@ -211,14 +229,14 @@ def overview():
             if d.id in e.case_of:
                 row[e.cases[e.case_of[d.id]].type] += 1
         spots = {(s["kind"], s["name"]): s for days in (4, 1) for s in hotspots.find(e, now, days=days)}
-        needs = [c for c in opened if c.status in ("awaiting_approval", "investigating")]
+        needs = [c for c in opened if e.needs_person(c)]
         return {"now": now, "mode": e.rules.mode, "payments": len(e.debits), "cases": len(cs), "open": len(opened), "needs_person": len(needs),
                 "overdue": sum(1 for c in opened if c.escalated), "waiting_partner": sum(1 for c in opened if c.status == "claim_sent"),
                 "holds": sum(1 for c in opened if c.status == "monitoring"), "returned": sum(r["amount"] for r in revs),
                 "auto": sum(1 for r in revs if r["by"] == "TraceBack rules"), "staff": sum(1 for r in revs if r["by"] != "TraceBack rules"),
                 "minutes_to_tell": round(statistics.median(told), 1) if told else None,
                 "found_first": sum(1 for c in cs if c.origin == "detected"), "reported": sum(1 for c in cs if c.origin != "detected"),
-                "callbacks": calls(),
+                "callbacks": calls(), "shared": e.shared[::-1][:6],
                 "alarms": sum(1 for c in cs if any("refund" in f for f in c.flags)),
                 "flow": [flow[k] for k in sorted(flow)], "hotspots": list(spots.values()),
                 "queue": [brief(c) for c in sorted(needs, key=lambda c: (-c.priority, c.opened))[:5]],
@@ -231,7 +249,7 @@ def overview():
 def cases(view: str = "person", q: str = ""):
     with world.lock:
         e = world.engine
-        keep = {"person": lambda c: c.status in ("awaiting_approval", "investigating"), "auto": lambda c: c.status == "auto_pending",
+        keep = {"person": e.needs_person, "auto": lambda c: c.status == "auto_pending",
                 "waiting": lambda c: c.status in ("claim_sent", "monitoring"), "closed": lambda c: not c.open, "all": lambda c: True}.get(view)
         if not keep:
             raise HTTPException(400, "Unknown view")
@@ -259,7 +277,7 @@ def case(cid: str, role: str = Depends(viewer)):
                 "brief": write_brief(c, e), "ai_brief": world.reader.on, "callback": next((b for b in calls() if b["case"] == cid), None),
                 "report": c.report, "checks": checks, "why_not_auto": blocked, "priority_why": c.priority_why, "timeline": c.timeline,
                 "evidence": [{**vars(x), "hard": x.hard} for x in e.evidence[c.debit.id]], "messages": world.store.get_messages(case_id=cid),
-                "claim_packet": e.claim_packet(c) if c.claim else None,
+                "desk": e.rules.dispute_desks.get(c.debit.partner, ""), "claim_packet": e.claim_packet(c) if c.claim else None,
                 "refund_by": e.rules.refund_by(c.debit.channel, c.debit.at), "refund_source": e.rules.refund_source(c.debit.channel)}
 
 
@@ -288,7 +306,7 @@ def called(bid: int, role: str = Depends(signed_in)):
 
 
 @app.post("/api/cases/{cid}/{action}")
-def act(cid: str, action: Literal["approve", "decline", "confirm", "check"], a: Decision, role: str = Depends(signed_in)):
+def act(cid: str, action: Literal["approve", "decline", "confirm", "check", "chase"], a: Decision, role: str = Depends(signed_in)):
     with world.lock:
         e, now, name = world.engine, world.sim.now, STAFF[role]
         try:
@@ -296,6 +314,9 @@ def act(cid: str, action: Literal["approve", "decline", "confirm", "check"], a: 
                 e.approve(cid, name, role, now, a.reason)
             elif action == "decline":
                 e.reject(cid, name, role, now, a.reason)
+            elif action == "chase":
+                done = e.log_partner_call(cid, a.reason, name, role, now)
+                world.sim.silent.discard(done.debit.id)          # the simulated bank answers once somebody rings
             elif action == "confirm":
                 e.confirm_reading(cid, a.evidence_id, name, role, now)
             else:
@@ -335,11 +356,51 @@ def reset():
     return {"ok": True}
 
 
+LABEL = {"refunded": ("Money returned", "ok"), "refund_coming": ("Refund on the way", "ok"), "released": ("Hold ended, money back", "ok"),
+         "proof": ("Went through", "ok"), "claim": ("We are claiming it back", "warn"), "hold": ("On hold, not lost", "warn"),
+         "checking": ("We are checking it", "warn"), "rejected": ("Not refunded", "plain")}
+
+
+def payments(cid):
+    """What the bank app would show beside each recent payment."""
+    e, out = world.engine, []
+    for i in e.by_customer[cid][-4:][::-1]:
+        d, case = e.debits[i], e.cases.get(e.case_of.get(i, ""))
+        label = LABEL[stage_of(case)] if case else ("Completed", "plain") if i in e.completed else ("Not confirmed yet", "warn")
+        out.append({"id": i, "amount": d.amount, "channel": d.channel, "at": d.at, "place": d.terminal, "label": label[0], "tone": label[1]})
+    return out
+
+
+@app.get("/api/report")
+def report():
+    """The last 30 days by ATM and partner: what to fix, and what to raise with each partner."""
+    with world.lock:
+        e, now = world.engine, world.sim.now
+        since, rows = now - timedelta(days=30), {}
+        mine = [d for d in e.debits.values() if since <= d.at <= now]
+        for d in mine:
+            case = e.cases.get(e.case_of.get(d.id, ""))
+            keys = [("Partner", d.partner)] if d.channel != "atm_own" else [("ATM", d.terminal)]
+            for k in keys:
+                r = rows.setdefault(k, {"kind": k[0], "name": k[1], "payments": 0, "failures": 0, "amount": 0, "open": 0, "hours": []})
+                r["payments"] += 1
+                if case and case.type == REAL_FAILURE:
+                    r["failures"] += 1
+                    r["amount"] += d.amount
+                    r["open"] += case.open
+                    if not case.open:
+                        r["hours"].append((case.resolved - d.at).total_seconds() / 3600)
+        out = [{**r, "rate": round(100 * r["failures"] / r["payments"], 1), "hours": round(statistics.median(r["hours"]), 1) if r["hours"] else None}
+               for r in rows.values() if r["failures"]]
+        return {"from": min((d.at for d in mine), default=now), "to": now, "payments": len(mine), "failures": sum(r["failures"] for r in out),
+                "rows": sorted(out, key=lambda r: (-r["failures"], r["name"]))}
+
+
 @app.get("/api/customers")
 def customers():
     with world.lock:
         return [{"id": c.id, "name": c.name, "language": c.language, "contact": c.contact, "last4": c.account[-4:],
-                 "messages": world.store.get_messages(customer=c.id)} for c in (world.engine.customers[x.id] for x in CAST)]
+                 "messages": world.store.get_messages(customer=c.id), "payments": payments(c.id)} for c in (world.engine.customers[x.id] for x in CAST)]
 
 
 @app.post("/api/voice/{session}")
@@ -368,7 +429,7 @@ def chat(c: Chat):
         if not c.session:
             if c.customer not in world.engine.customers:
                 raise HTTPException(404, "No such customer")
-            return world.assistant.start(c.customer, c.channel, world.sim.now)
+            return world.assistant.start(c.customer, c.channel, world.sim.now, c.debit)
         own = world.assistant.own_words(c.session, c.text)
     # Asked outside the lock, so a slow reply from Gemini never holds up the case engine.
     meaning = understand(c.text, world.reader if world.reader.on else None) if own else None

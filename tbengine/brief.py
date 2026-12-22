@@ -27,6 +27,9 @@ def _next(c, engine):
     if c.status == "awaiting_approval":
         why = [k["name"].lower() for k in c.checks if not k["ok"]]
         return f"Approve or decline the refund of GHS {cedis(c.refund_due)}." + (f" It was not automatic because these checks failed: {', '.join(why)}." if why else ""), "Money checks"
+    if c.status == "claim_sent" and c.escalated:
+        return (f"{c.debit.partner} is late. Call its dispute desk on {engine.rules.dispute_desks.get(c.debit.partner, '(no number saved)')}, then record the call.",
+                "Dispute contacts (placeholders)")
     if c.status == "claim_sent":
         return f"Wait for {c.debit.partner} to answer the claim. Chase them if there is no reply by the deadline.", "Bank of Ghana: 2 working days to reply"
     if c.status == "monitoring":
@@ -48,6 +51,10 @@ def write(c, engine) -> list[dict]:
     said = [f"{d.partner} says “{e.raw}”" + ("" if e.hard else " (not confirmed yet)") for e in proof] + [f"{'Core banking' if e.source == 'core' else 'Claim reply'} says “{e.raw}”" for e in bank]
     out.append({"name": "What proves it", "source": ", ".join(e.id for e in proof + bank) or "Evidence list",
                 "text": "; ".join(said) + "." if said else f"No proof has arrived from {d.partner}."})
+    if c.urgent:
+        out.append({"name": "Urgent", "text": f"{c.urgent}. This moves the case up the queue, not the decision.", "source": "What the customer said"})
+    if c.open and engine.rules.band(c.priority) == "high":
+        out.append({"name": "High priority", "text": "Someone should call this customer within the hour.", "source": f"Priority score {c.priority}"})
     if c.flags:
         out.append({"name": "Take care", "text": "; ".join(c.flags) + ".", "source": "Doubtful-claim checks"})
     todo, source = _next(c, engine)

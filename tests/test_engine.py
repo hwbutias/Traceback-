@@ -321,3 +321,64 @@ def test_a_rules_file_changes_one_channel_and_loses_the_official_label(tmp_path)
     for bad in ('{"refund_within": {"boat": [1, "days"]}}', '{"refund_within": {"pos": [0, "days"]}}', '{"refund_within": {"pos": [1, "weeks"]}}'):
         p.write_text(bad)
         with pytest.raises(ValueError): BankRules.load(str(p))
+
+
+# ---------- rules from the full proposal ----------
+@pytest.mark.parametrize("contact,amount,balance,hours,urgent,again,score,band", [
+    ("voice", 30000, 35000, 20, "School fees", False, 64, "high"),        # Yaw
+    ("whatsapp", 50000, 51200, 6, "", True, 57, "medium"),                # Abena
+    ("whatsapp", 30000, 630000, 2, "", False, 3, "normal")])              # Kofi
+def test_priority_matches_the_worked_examples(contact, amount, balance, hours, urgent, again, score, band):
+    e = Engine([Customer("C1", "Test", "0990000001", "1000001234", contact=contact)], BankRules())
+    if again:
+        e.add_debit(Debit("D0", "GCB0", "C1", "atm_other", 20000, T0 - timedelta(days=2), "X", "Bank A", 90000)); e.tick(T0 - timedelta(days=2) + timedelta(minutes=30))
+    e.add_debit(Debit("D1", "GCB1", "C1", "atm_other", amount, T0, "Y", "Bank A", balance)); e.tick(T0 + timedelta(minutes=30))
+    c = e.cases[e.case_of["D1"]]
+    if urgent:
+        e.mark_urgent(c.id, urgent, T0)
+    e.tick(T0 + timedelta(hours=hours))
+    assert (c.priority, e.rules.band(c.priority)) == (score, band)
+
+
+def pair(w, payee="****1", gap=3, first="GIP STATUS=ACSC CREDITED", amount=20000):
+    out = []
+    for i, raw in enumerate((first, None)):
+        w.n += 1
+        d = Debit(f"P{w.n}", f"GCBP{w.n}", "C1", "transfer_bank", amount, T0 + timedelta(minutes=i * gap), "GCB app", "Bank A", 90000, payee if i else "****1")
+        w.e.add_debit(d); w.ev(d, "switch", "RC=00")
+        if raw:
+            w.ev(d, "proof", raw)
+        out.append(d)
+    w.at(60)
+    return out
+
+
+def test_double_debit_goes_to_a_person_and_can_then_be_refunded_once(w):
+    a, b = pair(w); c = w.case(b)
+    assert not w.case(a) and c.status == "investigating" and "double debit" in c.cause
+    w.at(24 * 60); assert not w.e.store.all_reversals()
+    w.e.record_check(c.id, "failed", "Bank A shows one credit only", "O", "officer", w.now)
+    assert c.status == "awaiting_approval"                       # flagged, so still not automatic
+    w.e.approve(c.id, "O", "officer", w.now); assert len(w.e.store.all_reversals()) == 1
+
+
+def test_two_real_transfers_are_not_called_double(w):
+    for k in (dict(payee="****2"), dict(gap=25, amount=21000), dict(first="GIP STATUS=RJCT AC04", amount=22000)):
+        _, b = pair(w, **k); assert not any("double debit" in f for f in w.case(b).flags)
+
+
+def test_late_claim_tells_an_officer_who_to_ring(w):
+    d = w.fail(channel="atm_other"); c = w.case(d); assert not w.e.needs_person(c)
+    with pytest.raises(NotAllowed):
+        w.e.log_partner_call(c.id, "  ", "O", "officer", w.now)
+    w.at(4 * 24 * 60); assert c.escalated and w.e.needs_person(c)
+    with pytest.raises(NotAllowed):
+        w.e.log_partner_call(c.id, "spoke to desk", "A", "agent", w.now)
+    w.e.log_partner_call(c.id, "spoke to desk", "O", "officer", w.now)
+    assert not c.escalated and c.deadline > w.now and not w.e.store.all_reversals()
+
+
+def test_other_banks_get_proof_only_when_it_is_certain(w):
+    a = w.e.help_other_bank("ATM withdrawal", "Bank D", "R1", "ATM", 100, "DISP-ERR E1", T0)
+    b = w.e.help_other_bank("ATM withdrawal", "Bank D", "R2", "ATM", 100, "strange words", T0)
+    assert a["sent"] and not b["sent"] and not w.e.store.all_reversals()

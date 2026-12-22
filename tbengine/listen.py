@@ -28,6 +28,15 @@ _AMOUNT = r"\d{1,3}(?:,\d{3})+(?:\.\d\d)?|\d+(?:\.\d\d)?"
 _CEDI = r"(?:ghs|gh[¢₵c]|₵|cedis?|sidi|cedi)"
 
 
+_URGENT = [("School fees", r"school|\bfees\b|sukuu"), ("Hospital or medicine", r"hospital|clinic|medicine|surgery|\bsick\b|ayaresabea|aduro"),
+           ("Says it is urgent", r"urgent|emergency|asap|nt[ɛe]m")]
+
+
+def urgency(text: str) -> str:
+    """Why the customer says it cannot wait, or nothing. It only moves them up the queue."""
+    return next((why for why, p in _URGENT if re.search(p, text.lower())), "")
+
+
 def _local(text: str) -> dict:
     low = text.lower().replace("’", "'")
     if re.search(_ORDER, low):

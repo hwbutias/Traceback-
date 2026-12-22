@@ -329,3 +329,55 @@ def test_assistant_does_not_say_a_completed_payment_failed():
     c.post("/api/reset"); start_story("akosua")
     s = chat("C0002", "3356"); assert "did not complete" not in s["text"] and "GHS 350" in s["text"]
     assert "DID go through" in say(s, "Yes")["text"]
+
+
+def test_ussd_offers_report_and_check_separately():
+    c.post("/api/reset"); s = chat("C0007", "9934", "ussd"); say(s, "english")
+    s2 = chat("C0008", "3081", "ussd")
+    assert s2["options"][:2] == ["Report a failed transaction", "Check my case"]
+    assert "no open case" in say(s2, "2")["text"]
+    start_story("yaw"); s = chat("C0001", "8820", "ussd"); say(s, "english"); assert "GHS 300" in say(s, "2")["text"]
+
+
+def test_urgency_moves_the_queue_but_not_the_money():
+    c.post("/api/reset"); cid = start_story("yaw")["case"]; k = web.world.engine.cases[cid]
+    before, status = k.priority, k.status
+    s = chat("C0001", "8820", "voice"); say(s, "english"); r = say(s, "my 300 cedis ATM withdrawal failed and it is for school fees")
+    assert not k.urgent                                          # nothing is stored until they confirm the payment
+    say(s, r["options"][0])
+    assert k.urgent == "School fees" and k.priority == before + 10 and k.status == status
+    cid = start_story("esi")["case"]; s = chat("C0004", "5519"); r = say(s, "Yes"); assert r["options"][0] == "It is urgent"
+    say(s, "It is urgent"); say(s, "Hospital or medicine")
+    assert web.world.engine.cases[cid].urgent == "Hospital or medicine"
+
+
+def test_app_shows_labels_and_one_tap_reporting():
+    c.post("/api/reset"); start_story("efua"); start_story("akosua")
+    ppl = {p["id"]: p for p in c.get("/api/customers").json()}
+    assert ppl["C0002"]["payments"][0]["label"] == "Went through"
+    pay = ppl["C0007"]["payments"][0]
+    s = c.post("/api/chat", json={"customer": "C0007", "channel": "app", "debit": pay["id"]}).json()
+    assert "150" in say(s, "9934")["text"]
+    other = c.post("/api/chat", json={"customer": "C0000", "channel": "app", "debit": pay["id"]}).json()
+    assert "150" not in say(other, "4417")["text"]
+
+
+def test_late_partner_story_from_start_to_refund():
+    c.post("/api/reset"); cid = start_story("abena")["case"]
+    for _ in range(5):
+        step(1440)
+        if c.get(f"/api/cases/{cid}").json()["escalated"]:
+            break
+    d = c.get(f"/api/cases/{cid}").json()
+    assert d["desk"] and "is late" in next(b["text"] for b in d["brief"] if b["name"] == "Next step")
+    assert cid in [x["id"] for x in c.get("/api/cases?view=person").json()["cases"]]
+    assert c.post(f"/api/cases/{cid}/chase", json={"reason": "x"}).status_code == 401
+    assert act({"id": cid}, "chase", reason="Spoke to the dispute desk").status_code == 200
+    step(1440); step(1440); assert c.get(f"/api/cases/{cid}").json()["resolution"].startswith("reversed") or c.get(f"/api/cases/{cid}").json()["claim"] == "accepted"
+
+
+def test_double_debit_and_other_bank_stories_and_report():
+    c.post("/api/reset"); d = c.get(f"/api/cases/{start_story('kojo')['case']}").json()
+    assert "double debit" in d["cause"] and d["status"] == "investigating"
+    start_story("visitor"); assert [x["sent"] for x in c.get("/api/overview").json()["shared"]] == [True, True]
+    r = c.get("/api/report").json(); assert r["rows"][0]["failures"] >= r["rows"][-1]["failures"] and sum(x["failures"] for x in r["rows"]) == r["failures"]

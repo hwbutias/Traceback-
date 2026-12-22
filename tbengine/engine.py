@@ -45,6 +45,7 @@ class Engine:
         self.refunded: dict[str, tuple] = {}     # debit id -> (at, amount, automatic)
         self.sent: set[tuple] = set()
         self.callbacks: list[dict] = []
+        self.shared: list[dict] = []             # evidence sent to other banks for their own customers
 
     # ---------- intake and matching ----------
     def add_debit(self, d: Debit):
@@ -90,7 +91,7 @@ class Engine:
         with self.store.tx():
             self.unmatched = [e for e in self.unmatched if not self._attach(e)]
             due = {i for i, t in self.waiting.items() if t <= now}
-            for did in sorted(due | {i for i in self.dirty if i not in self.waiting}):
+            for did in sorted(due | {i for i in self.dirty if i not in self.waiting}, key=lambda i: (self.debits[i].at, i)):
                 self._evaluate(self.debits[did], now)
                 self.waiting.pop(did, None)
                 self.dirty.discard(did)
@@ -102,7 +103,8 @@ class Engine:
                     self._run_auto(c, now)
                 if c.open and c.deadline and now > c.deadline and not c.escalated:
                     c.escalated = True
-                    self._note(c, now, SYSTEM, "escalated", f"Deadline passed. Sent to the {c.owner} supervisor.")
+                    self._note(c, now, SYSTEM, "escalated", f"No reply from {c.debit.partner}. An officer must call its dispute desk."
+                               if c.status == "claim_sent" else f"Deadline passed. Sent to the {c.owner} supervisor.")
                     self._save(c)
 
     def _split(self, did):
@@ -178,6 +180,9 @@ class Engine:
             out = settle(DELIVERED, full)
         elif proof_pending or pending:
             out = settle(HOLD, proof_pending or pending)
+        elif self._charged_before(d):
+            first = self._charged_before(d)
+            out = (UNDETERMINED, f"The same transfer was already charged at {first.at:%H:%M} and went through, so this looks like a double debit", 0.0, "none")
         elif self.classifier:
             kind, p = self.classifier.predict(d, self.evidence[d.id])
             sw = [e.reason for e in self.evidence[d.id] if e.source == "switch" and REASONS[e.reason][0] != "ok"]
@@ -210,14 +215,24 @@ class Engine:
                         and i in self.completed and o.channel in ("atm_own", "atm_other", "pos"):
                     out.append("Card worked at another terminal minutes later")
                     break
+        if self._charged_before(d):
+            out.append("Possible double debit: same receiver and amount minutes earlier")
         if self._repeats(c) >= self.rules.repeat_count:
             out.append(f"{self._repeats(c)} cases in {self.rules.repeat_days} days")
         if c.origin == "customer_report":
             out.append("Opened from a customer report")
         return out
 
-    def _repeats(self, c):
-        since = c.opened - timedelta(days=self.rules.repeat_days)
+    def _charged_before(self, d):
+        """An earlier transfer of the same amount to the same person that did go through."""
+        if not d.payee:
+            return None
+        gap = timedelta(minutes=self.rules.double_debit_minutes)
+        return next((o for o in (self.debits[i] for i in self.by_customer[d.customer]) if o.id != d.id and o.payee == d.payee
+                     and o.amount == d.amount and timedelta(0) <= d.at - o.at <= gap and o.id in self.completed), None)
+
+    def _repeats(self, c, days=None):
+        since = c.opened - timedelta(days=days or self.rules.repeat_days)
         return sum(1 for i in self.by_customer[c.debit.customer]
                    if i in self.case_of and since <= self.cases[self.case_of[i]].opened <= c.opened)
 
@@ -225,12 +240,13 @@ class Engine:
         """Changes the order of work only. It never decides whether a claim is paid."""
         d, cust = c.debit, self.customers[c.debit.customer]
         share = min(1.0, d.amount / max(d.balance_before, 1))
-        why = [("Share of balance taken", round(50 * share), f"{share:.0%} of balance"),
-               ("Unusual size for this customer", 15 if d.amount > 2 * cust.typical else 0,
-                f"usually about GHS {cedis(cust.typical)}"),
-               ("Time waiting", min(20, int((now - d.at).total_seconds() // 7200)),
-                f"{(now - d.at).total_seconds() / 3600:.1f} hours"),
-               ("Repeat failures", 15 if self._repeats(c) >= 2 else 0, f"{self._repeats(c)} recent")]
+        r, w = self.rules, self.rules.priority_points
+        hours, others = (now - d.at).total_seconds() / 3600, self._repeats(c, r.priority_repeat_days) - 1
+        why = [("Share of balance taken", round(w["balance"] * share), f"{share:.0%} of balance"),
+               ("Time waiting", round(w["waiting"] * min(1, hours / r.waiting_target_hours)), f"{hours:.1f} of {r.waiting_target_hours} hours"),
+               ("Repeat failure", w["repeat"] if others > 0 else 0, f"{max(others, 0)} other in {r.priority_repeat_days} days"),
+               ("Customer says it is urgent", w["urgent"] if c.urgent else 0, c.urgent or "Not said"),
+               ("Can only be reached by phone call", w["voice_only"] if cust.contact == "voice" else 0, "Yes" if cust.contact == "voice" else "No")]
         c.priority_why = [{"name": n, "points": p, "detail": t} for n, p, t in why]
         c.priority = sum(p for _, p, _ in why)
 
@@ -499,6 +515,45 @@ class Engine:
         self.sent.add((c.id, "merchant_proof"))
         self.store.add_message(c.id, "MERCHANT", "merchant", "en", "merchant_proof", messages.merchant_proof(c.debit, c.id), now)
         self._note(c, now, SYSTEM, "merchant_told", f"Proof sent to {c.debit.terminal} through {c.debit.partner}")
+
+    # ---------- other banks ----------
+    def needs_person(self, c) -> bool:
+        return c.status in ("awaiting_approval", "investigating") or (c.status == "claim_sent" and c.escalated)
+
+    def log_partner_call(self, case_id, note, staff, role, now):
+        """The officer rang the other bank about a late claim. Gives it one more working day."""
+        c = self._need_open(case_id)
+        if role not in ("officer", "supervisor"):
+            raise NotAllowed("Your role cannot chase claims.")
+        if c.status != "claim_sent":
+            raise NotAllowed("There is no claim waiting for a reply.")
+        if not note.strip():
+            raise NotAllowed("Say who you spoke to and what they said.")
+        c.deadline, c.escalated = add_time(now, 1, "working days"), False
+        self._note(c, now, f"{staff} ({role})", "partner_called", f"Called {c.debit.partner}: {note.strip()} Next check {c.deadline:%d %b %H:%M}.")
+        self._save(c)
+        return c
+
+    def help_other_bank(self, kind, bank, ref, place, amount, raw, now) -> dict:
+        """Another bank's customer failed on GCB's side. GCB holds the proof, so it sends it without being asked."""
+        reason = read_by_rules("proof", raw)
+        sure = REASONS[reason][0] == "failed"
+        item = {"id": f"OB-{len(self.shared) + 1:03d}", "kind": kind, "bank": bank, "ref": ref, "place": place, "amount": amount, "at": now,
+                "evidence": raw, "cause": REASONS[reason][1], "sent": sure and self.rules.mode != "shadow"}
+        self.shared.append(item)
+        self.store.log(now, SYSTEM, "evidence_shared" if item["sent"] else "evidence_held", None, reference=ref, evidence=raw,
+                       text=f"{item['id']}: proof of a failed {kind} {'sent to' if item['sent'] else 'kept for a person to check before telling'} {bank}.")
+        return item
+
+    # ---------- what the customer adds ----------
+    def mark_urgent(self, case_id, why, now):
+        """Moves the case up the queue. It never changes whether the claim is paid."""
+        c = self.cases[case_id]
+        if c.open and not c.urgent:
+            c.urgent = why
+            self._prioritise(c, now)
+            self._note(c, now, "Assistant", "urgent", f"The customer says it is urgent: {why.lower()}.")
+            self._save(c)
 
     # ---------- customers who asked for a person ----------
     def ask_for_person(self, customer, channel, now, case_id="", verified=True):

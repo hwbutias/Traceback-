@@ -10,6 +10,7 @@ import secrets
 from datetime import timedelta
 
 from .ai import mask
+from .listen import urgency
 from .messages import SHORT, T, WHAT
 from .models import DELIVERED, HOLD, cedis
 
@@ -33,6 +34,11 @@ S = {
         "o_yes": "Yes", "o_no": "No, another one", "o_status": "Check a payment", "o_human": "Talk to a person", "o_lang": "Twi",
         "o_end": "Finish", "o_more": "More",
         "w_atm": "No cash came out", "w_transfer": "The money did not arrive", "w_merchant": "The shop says it failed",
+        "home": "What do you need?", "no_case": "You have no open case.",
+        "o_report": "Report a failed transaction", "o_check": "Check my case", "o_urgent": "It is urgent",
+        "why_urgent": "What is the money for?", "u_school": "School fees", "u_hospital": "Hospital or medicine", "u_food": "Food or daily needs",
+        "u_other": "Something else",
+        "noted": "Thank you, I have noted it. This helps staff see who to help first. It does not change whether you are refunded.",
         "s_new": "We are still checking what happened.",
     },
     "tw": {
@@ -54,6 +60,11 @@ S = {
         "o_yes": "Aane", "o_no": "Dabi, foforɔ", "o_status": "Hwɛ sika bi ho asɛm", "o_human": "Kasa kyerɛ obi", "o_lang": "English",
         "o_end": "Wie", "o_more": "Toa so",
         "w_atm": "Sika amma", "w_transfer": "Sika no annuru hɔ", "w_merchant": "Dwadini no se anyɛ yie",
+        "home": "Ɛdeɛn na wopɛ?", "no_case": "Wonni asɛm biara a abue.",
+        "o_report": "Bɔ ɔhaw ho amanneɛ", "o_check": "Hwɛ m'asɛm", "o_urgent": "Ɛho hia ntɛm",
+        "why_urgent": "Sika no wɔ hɔ ma deɛn?", "u_school": "Sukuu fees", "u_hospital": "Ayaresabea anaa aduro", "u_food": "Aduane anaa daa ahiadeɛ",
+        "u_other": "Biribi foforɔ",
+        "noted": "Yɛda wo ase, makyerɛw. Ɛboa adwumayɛfoɔ ma wɔhu nea ɛsɛ sɛ wɔdi kan boa no. Ɛnsesa sɛ wobɛnya wo sika anaa.",
         "s_new": "Yɛda so rehwɛ nea ɛsiiɛ.",
     },
 }
@@ -83,11 +94,12 @@ class Assistant:
     def __init__(self, engine):
         self.e, self.sessions = engine, {}
 
-    def start(self, customer_id, channel, now):
+    def start(self, customer_id, channel, now, debit=""):
         """The phone number identifies the customer; the digits then verify them."""
         cust = self.e.customers[customer_id]
         sid = secrets.token_hex(8)
-        self.sessions[sid] = {"cust": cust, "channel": channel, "lang": cust.language, "state": "verify", "tries": 0, "choices": []}
+        self.sessions[sid] = {"cust": cust, "channel": channel, "lang": cust.language, "state": "verify", "tries": 0, "choices": [],
+                              "after": debit if debit in self.e.by_customer[cust.id] else ""}      # tapped in the app
         return self._out(sid, "hello")
 
     def own_words(self, sid, text):
@@ -153,6 +165,7 @@ class Assistant:
             if len(trouble) != 1:
                 return self._list(sid, s, hits[:4])
             hits = trouble
+        s["urgent"] = urgency(words)
         d, cid = self.e.debits[hits[0]], self.e.case_of.get(hits[0])
         then = ("case", cid) if cid else ("report", d.id, words) if m["intent"] == "problem" else ("debit", d.id)
         return self._out(sid, "this_one", self._facts(s, d), choices=[("o_yes", ("yes", *then)), ("o_no", ("no",))])
@@ -169,6 +182,10 @@ class Assistant:
     def _verify(self, sid, s, text, now):
         if re.sub(r"\D", "", text) == s["cust"].account[-4:]:
             s["state"] = "open"
+            if s["after"]:
+                return self._do(sid, s, ("debit", s["after"]), now)
+            if s["channel"] == "ussd":
+                return self._out(sid, "home", menu=True)
             return self._status(sid, s, now)
         s["tries"] += 1
         if s["tries"] >= 3:
@@ -206,18 +223,31 @@ class Assistant:
         if kind == "yes":
             return self._do(sid, s, act[1:], now)
         if kind == "case":
-            return self._case(sid, s, act[1])
+            return self._case(sid, s, act[1], now)
+        if kind == "check":
+            live = any(i in self.e.case_of and (self.e.cases[self.e.case_of[i]].open or now - self.e.cases[self.e.case_of[i]].resolved <= timedelta(days=2))
+                       for i in self.e.by_customer[s["cust"].id])
+            return self._status(sid, s, now) if live else self._out(sid, "no_case", menu=True)
+        if kind == "recent":
+            return self._recent(sid, s, now)
+        if kind == "urgent":
+            return self._out(sid, "why_urgent", choices=[(k, ("urgent_for", act[1], k)) for k in ("u_school", "u_hospital", "u_food", "u_other")])
+        if kind == "urgent_for":
+            if self.e.cases[act[1]].debit.customer == s["cust"].id:
+                self.e.mark_urgent(act[1], S["en"][act[2]], now)
+            return self._out(sid, "noted", menu=True)
         if kind == "no":
             return self._recent(sid, s, now)
         if kind == "debit":
             if act[1] in self.e.case_of:
-                return self._case(sid, s, self.e.case_of[act[1]])
+                return self._case(sid, s, self.e.case_of[act[1]], now)
             d = self.e.debits[act[1]]
             return self._out(sid, "what_wrong", self._facts(s, d), choices=[("w_" + d.family, ("report", d.id)), ("o_human", ("human",))])
         if kind == "report":
             c = self.e.customer_report(act[1], act[2] if len(act) > 2 else S["en"]["w_" + self.e.debits[act[1]].family], now)
             s["case"] = c.id
-            return self._out(sid, "opened", {"ref": c.id}, menu=True)
+            self._urgent(s, c, now)
+            return self._out(sid, "opened", {"ref": c.id}, menu=True, case=c)
         if kind == "status":
             return self._status(sid, s, now)
         if kind == "human":
@@ -228,24 +258,32 @@ class Assistant:
         s["state"] = "over"
         return self._out(sid, "bye", end=True)
 
-    def _case(self, sid, s, cid):
+    def _urgent(self, s, c, now):
+        why = s.pop("urgent", "")           # said in their own words, before they confirmed the payment
+        if why:
+            self.e.mark_urgent(c.id, why, now)
+
+    def _case(self, sid, s, cid, now):
         c = self.e.cases[cid]
         if c.debit.customer != s["cust"].id:
             return self._out(sid, "limits", menu=True)
         s["case"], stage, d = cid, stage_of(c), c.debit
+        self._urgent(s, c, now)
         text = T[s["lang"]][stage].format(amt=cedis(d.amount), due=cedis(c.refund_due or d.amount), ref=c.id,
                                           what=WHAT[s["lang"]][d.family], when=d.at.strftime("%d/%m %H:%M"))
-        return self._out(sid, None, raw=text, menu=True)
+        return self._out(sid, None, raw=text, menu=True, case=c)
 
     def _facts(self, s, d):
         return {"amt": cedis(d.amount), "what": WHAT[s["lang"]][d.family], "when": d.at.strftime("%d/%m %H:%M")}
 
-    def _out(self, sid, key, facts=None, choices=None, menu=False, end=False, raw=None):
+    def _out(self, sid, key, facts=None, choices=None, menu=False, end=False, raw=None, case=None):
         s = self.sessions[sid]
         words = S[s["lang"]]
         text = raw or words[key].format(**(facts or {}))
         if menu:
-            choices = [("o_status", ("status",)), ("o_human", ("human",)), ("o_end", ("end",))]
+            look = [("o_report", ("recent",)), ("o_check", ("check",))] if s["channel"] == "ussd" else [("o_status", ("status",))]
+            ask = [("o_urgent", ("urgent", case.id))] if case and case.open and not case.urgent and case.status != "auto_pending" else []
+            choices = ask + look + [("o_human", ("human",)), ("o_end", ("end",))]
         s["choices"] = [(words.get(k, k), a) for k, a in choices or []]
         labels = [k for k, _ in s["choices"]]
         if s["channel"] == "ussd":           # basic phones: plain letters

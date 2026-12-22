@@ -45,6 +45,7 @@ class Debit:
     terminal: str        # ATM, merchant till or sending app
     partner: str         # who holds the proof of delivery
     balance_before: int
+    payee: str = ""       # masked receiver of a transfer
 
     @property
     def family(self) -> str:
@@ -103,6 +104,7 @@ class Case:
     resolution: str = ""
     resolved: datetime | None = None
     report: str = ""
+    urgent: str = ""         # why the customer says it cannot wait
     timeline: list = field(default_factory=list)
 
     @property

@@ -6,6 +6,7 @@ and outcomes are assumptions. Truth labels are returned separately and never rea
 from __future__ import annotations
 
 import random
+import zlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -112,7 +113,7 @@ class Factory:
         return f"{ {'pos': 'POS', 'ghqr': 'QR', 'online': 'WEB'}[channel]}-{r.choice(TOWNS)}-{r.randint(1, 12)}", a
 
     def make(self, cust: Customer, channel: str, at: datetime, scenario: str, amount=None, terminal=None,
-             partner=None, balance=None, switch=None, tidy=False) -> Payment:
+             partner=None, balance=None, switch=None, tidy=False, payee="") -> Payment:
         r, k = self.rng, kind_of(channel)
         self.n += 1
         t, p = self.place(channel)
@@ -121,7 +122,8 @@ class Factory:
             amount = max(2000, min(amount, 200_000) // 1000 * 1000)
         did = f"{self.prefix}{self.n:06d}"
         d = Debit(did, f"GCB{at:%m%d}{r.randrange(10**8):08d}", cust.id, channel, amount, at, terminal or t, partner or p,
-                  balance or int(amount * r.choice([1.05, 1.3, 2, 4, 8, 15])))
+                  balance or int(amount * r.choice([1.05, 1.3, 2, 4, 8, 15])),
+                  (payee or f"****{zlib.crc32(did.encode()) % 10000:04d}") if k.startswith("transfer") else "")
         ev, say = [], lambda src, raw, mins, amt=amount: ev.append(self._ev(d, src, raw, mins, amt, tidy))
         n = r.randint(10, 99)
         ok, bad, wait = (DELIVERED_RAW[k].format(n=n), r.choice(FAILED_RAW[k]).format(n=n), PENDING_RAW[k].format(n=n))

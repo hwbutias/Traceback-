@@ -36,8 +36,9 @@ class BankRules:
     supervisor_above: int = 200_000          # GHS 2,000 needs a supervisor
     auto_wait_minutes: int = 30              # leave time for the bank's own undo first
     elsewhere_minutes: int = 15              # card worked elsewhere this soon after
-    repeat_days: int = 30
+    repeat_days: int = 90
     repeat_count: int = 3
+    double_debit_minutes: int = 10           # the same transfer again this soon after
     match_seconds: int = 120                 # fallback match when a reference is unusable
     window_minutes: dict = field(default_factory=lambda: {
         "atm_own": 5, "atm_other": 10, "transfer_bank": 10, "transfer_wallet": 10,
@@ -51,6 +52,16 @@ class BankRules:
         "transfer_bank": [7, "days"], "transfer_wallet": [7, "days"], "ghqr": [7, "days"]})
     claim_reply_working_days: int = 2        # Bank of Ghana 6.2(1): the other bank must answer
     claim_max_age_days: int = 90             # Bank of Ghana 6.3.1: no chargeback after this
+    # Points out of 100 for who is helped first. The team's starting values; GCB can change them.
+    priority_points: dict = field(default_factory=lambda: {"balance": 40, "waiting": 25, "repeat": 15, "urgent": 10, "voice_only": 10})
+    waiting_target_hours: int = 48
+    priority_repeat_days: int = 7
+    high_from: int = 60
+    medium_from: int = 30
+    # Who to ring when a claim is late. PLACEHOLDER numbers, not real ones.
+    dispute_desks: dict = field(default_factory=lambda: {
+        "Bank A": "099 555 0101", "Bank B": "099 555 0102", "Bank C": "099 555 0103", "Bank D": "099 555 0104",
+        "Acquirer X": "099 555 0201", "Acquirer Y": "099 555 0202"})
     owners: dict = field(default_factory=lambda: {
         "atm_own": "ATM Operations", "atm_other": "Interbank Claims",
         "transfer_bank": "Transfers Reconciliation", "transfer_wallet": "Mobile Money Desk",
@@ -62,6 +73,9 @@ class BankRules:
         for ch, (amount, unit) in self.refund_within.items():
             if unit not in UNITS or type(amount) is not int or amount < 1:
                 raise ValueError(f"refund_within for {ch} must be a whole number and one of {UNITS}")
+
+    def band(self, points: int) -> str:
+        return "high" if points >= self.high_from else "medium" if points >= self.medium_from else "normal"
 
     def refund_by(self, channel: str, at: datetime) -> datetime:
         return add_time(at, *self.refund_within[channel])

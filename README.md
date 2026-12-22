@@ -14,7 +14,7 @@ pip install -r requirements.txt
 uvicorn tbengine.app:app
 ```
 
-Open http://localhost:8000, or try the [live demo](https://traceback-demo.onrender.com). On **Overview**, play any of the eight failed payments, then move the clock forward to see what happens next.
+Open http://localhost:8000, or try the [live demo](https://traceback-demo.onrender.com). On **Overview**, play any of the eleven stories, then move the clock forward to see what happens next.
 
 | Option | Setting |
 |---|---|
