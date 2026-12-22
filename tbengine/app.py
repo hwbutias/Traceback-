@@ -68,13 +68,14 @@ class World:
             cust = make_customers(random.Random(5), 400)
             cust[:len(CAST)] = [Customer(**vars(c)) for c in CAST]
             self.store = Store(os.getenv("DATABASE_URL", "sqlite://"))
-            self.engine = Engine(cust, rules, self.store, self.reader, self.classifier)
+            self.engine = Engine(cust, rules, self.store, self.reader.fallback, self.classifier)
             now = datetime.now().replace(hour=10, minute=0, second=0, microsecond=0)
             start = now.replace(hour=0) - timedelta(days=4)
             self.sim = Simulator(self.engine, start, 5, staff_until=now - timedelta(hours=2))
             # Leave the named customers out of the background traffic so their stories stay clear.
             self.sim.load(make_payments(cust[len(CAST):], start, 7, 2400, 5, trouble_day=4))
             self.sim.run_until(now)
+            self.engine.reader = self.reader      # past traffic uses the local reader; new events may use Gemini
             self.factory = Factory(77, prefix="L")
             self.assistant = Assistant(self.engine)
             self.played = {}

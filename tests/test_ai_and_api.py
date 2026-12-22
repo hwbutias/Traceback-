@@ -22,7 +22,7 @@ def gemini(reply, seen=None):
     def handle(req):
         if seen is not None:
             seen.append(req.content.decode())
-        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": reply}]}}]}) if reply else httpx.Response(500)
+        return httpx.Response(200, json={"choices": [{"message": {"content": reply}}]}) if reply else httpx.Response(500)
     return GeminiReader(LocalReader(), "k", "m", httpx.Client(transport=httpx.MockTransport(handle)))
 
 
@@ -132,3 +132,11 @@ def test_pages_load():
     for u in ("/", "/web/app.js", "/web/style.css", "/web/vendor/htm.umd.js", "/api/overview", "/api/customers", "/api/results", "/api/cases?view=all"):
         assert c.get(u).status_code == 200, u
     assert c.get("/api/cases?view=nope").status_code == 400
+
+
+def test_gemini_pauses_after_a_failure():
+    seen = []
+    r = gemini("", seen)
+    for i in range(3):
+        assert r.read("proof", f"wallet barred, value not loaded {i}")[2] == "model"
+    assert len(seen) == 1

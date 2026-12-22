@@ -20,13 +20,14 @@ Open http://localhost:8000. On **Overview**, play any of the eight failed paymen
 |---|---|
 | PostgreSQL instead of in-memory SQLite | `DATABASE_URL=postgresql+psycopg://user@host/db`. **Use an empty database: TraceBack's tables are dropped at every start.** |
 | Different limits and deadlines | `BANK_RULES=rules.json`, with any field from `tbengine/config.py` |
-| Gemini reads unfamiliar log wording | `GEMINI_API_KEY` and `GEMINI_MODEL`. Without them a small local model does it. |
+| Gemini reads unfamiliar log wording | `GEMINI_API_KEY` and `GEMINI_MODEL`. Without them a small local model does it. Never commit the key. |
 
 ## Test and measure
 
 ```bash
 pytest                                  # add TEST_PG_URL=... to run the engine tests on PostgreSQL too
 python -m tbengine.evaluate --save      # rewrites docs/results.json, shown on the Results page
+python -m tbengine.check_gemini         # live Gemini check, about a minute
 ```
 
 ## How it works
@@ -51,7 +52,7 @@ See [failure types and ownership](docs/failure-types.md) and [safety and AI guar
 - Open cases live in memory and the demo world is rebuilt at start-up.
 - The Twi has not been checked by native speakers.
 - WhatsApp, SMS, USSD and calls are simulated. Speech recognition is not connected.
-- The Gemini adapter is tested against fake replies only, never the live service.
+- Gemini has had one small live check: `gemini-3.5-flash-lite` read 8 of 10 difficult phrases correctly, against 4 of 10 for the local model. We wrote the phrases, so real logs may differ. A free key allows few calls a minute; when calls fail, the local model takes over for a minute.
 - Message formats, failure rates, limits and the manual-process baseline are our assumptions.
 
 Licensed under Apache 2.0. `tbengine/web/vendor` contains React and ReactDOM (MIT) and htm (Apache 2.0).
