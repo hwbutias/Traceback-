@@ -194,6 +194,10 @@ class Called(BaseModel):
     note: str = Field("", max_length=500)
 
 
+class Leave(BaseModel):
+    note: str = Field("", max_length=500)
+
+
 class Pass(BaseModel):
     to: Literal["officer", "supervisor"]
     note: str = Field("", max_length=500)
@@ -260,7 +264,7 @@ def brief(c):
     return {"id": c.id, "customer": world.engine.customers[d.customer].name, "channel": d.channel, "family": d.family, "amount": d.amount,
             "at": d.at, "type": c.type, "cause": c.cause, "confidence": c.confidence, "basis": c.basis, "status": c.status,
             "action": c.action, "with": STAFF.get(world.engine.desk(c), ""), "owner": c.owner, "deadline": c.deadline, "priority": c.priority, "band": world.engine.rules.band(c.priority), "urgent": c.urgent, "escalated": c.escalated,
-            "assigned": c.assigned, "pickup_by": c.pickup_by, "pickup_missed": c.pickup_missed, "risk": c.risk, "needs_review": c.needs_review,
+            "assigned": c.assigned, "left": c.left, "pickup_by": c.pickup_by, "pickup_missed": c.pickup_missed, "risk": c.risk, "needs_review": c.needs_review,
             "flags": c.flags, "alarm": c.alarm, "resolution": c.resolution, "resolved": c.resolved, "origin": c.origin, "opened": c.opened}
 
 
@@ -334,10 +338,10 @@ def team(role: str = Depends(only("manager"))):
                 mine = sorted((c for c in e.cases.values() if todo(c, r)), key=lambda c: (not c.alarm, not (e.ran_late(c) or c.escalated), -c.priority, c.opened))
                 items = [{"case": c.id, "customer": e.customers[c.debit.customer].name, "amount": c.debit.amount, "band": e.rules.band(c.priority), "since": c.opened,
                           "what": "Review an alarm" if c.alarm else {"awaiting_approval": "Approve or decline", "investigating": "Check the records", "claim_sent": "Call the other bank"}.get(c.status, "Check the hold"),
-                          "state": "Late" if e.ran_late(c) or c.escalated else "Working on it" if c.assigned else "Not started"} for c in mine]
+                          "state": "Late" if e.ran_late(c) or c.escalated else "Working on it" if c.assigned else "Left unfinished" if c.left else "Not started"} for c in mine]
                 done = sum(1 for c in e.cases.values() if worked_on(c, r) and not todo(c, r))
             acts = [t["at"] for c in e.cases.values() for t in c.timeline if t["actor"].split(" (")[0] == STAFF[r]]
-            out.append({"role": r, "name": STAFF[r], "todo": len(items), "new": sum(1 for i in items if i["state"] == "Not started"), "working": sum(1 for i in items if i["state"] == "Working on it"),
+            out.append({"role": r, "name": STAFF[r], "todo": len(items), "new": sum(1 for i in items if i["state"] == "Not started"), "left": sum(1 for i in items if i["state"] == "Left unfinished"), "working": sum(1 for i in items if i["state"] == "Working on it"),
                         "late": sum(1 for i in items if i["state"] == "Late"), "done": done, "last": max(acts, default=None), "items": items[:30],
                         "sent_up": sum(1 for c in e.cases.values() if c.open and e.ran_late(c) and e.desk(c) == "supervisor") if r == "officer" else 0})
         return out
@@ -374,7 +378,7 @@ def overview(role: str = Depends(viewer)):
                 "scores": live_scores(e, now), "high": len(high), "high_untaken": sum(1 for c in high if not c.assigned),
                 "high_late": sum(1 for c in high if c.pickup_missed),
                 "callbacks": calls() if role in ("agent", "manager") else [], "shared": e.shared[::-1][:6] if role in ("officer", "manager") else [],
-                "yours": len(yours), "yours_new": sum(1 for c in yours if not c.assigned), "yours_late": sum(1 for c in yours if e.ran_late(c) or c.escalated),
+                "yours": len(yours), "yours_new": sum(1 for c in yours if not c.assigned and not c.left), "yours_left": sum(1 for c in yours if c.left), "yours_late": sum(1 for c in yours if e.ran_late(c) or c.escalated),
                 "alarms": sum(1 for c in cs if c.alarm) if role in ("supervisor", "manager") else 0,
                 "flow": [flow[k] for k in sorted(flow)], "hotspots": list(spots.values()) if role and role != "agent" else [],
                 "queue": [brief(c) for c in sorted(yours, key=lambda c: (not c.alarm, -c.priority, c.opened))[:5]],
@@ -409,7 +413,7 @@ def case(cid: str, role: str = Depends(signed_in)):
         if c.status == "awaiting_approval":
             checks = e.money_checks(c, world.sim.now, automatic=False, role=role, who=STAFF.get(role, ""))
         blocked = [k["name"] + ": " + k["detail"] for k in c.checks if not k["ok"]] if c.status == "awaiting_approval" else []
-        return {**brief(c), "yours": e.desk(c) == role and (c.open or bool(c.alarm)), "pass_to": [{"role": r, "name": STAFF[r]} for r in e.can_pass(c, role)], "debit": vars(c.debit), "customer_info": {"name": cust.name, "phone": cust.phone, "account": "••••••" + cust.account[-4:],
+        return {**brief(c), "yours": e.desk(c) == role and (c.open or bool(c.alarm)), "can_leave": e.can_leave(c, role), "pass_to": [{"role": r, "name": STAFF[r]} for r in e.can_pass(c, role)], "debit": vars(c.debit), "customer_info": {"name": cust.name, "phone": cust.phone, "account": "••••••" + cust.account[-4:],
                 "language": cust.language, "contact": cust.contact}, "refund_due": c.refund_due, "execute_at": c.execute_at, "claim": c.claim,
                 "brief": write_brief(c, e), "ai_brief": world.reader.on, "callback": next((b for b in calls() if b["case"] == cid), None),
                 "report": c.report, "checks": checks, "why_not_auto": blocked, "risk_why": c.risk_why, "risk_limit": e.rules.risk_review_from, "supervisor_above": e.rules.supervisor_above, "notes": c.notes, 
@@ -447,6 +451,17 @@ def note(cid: str, n: Note, role: str = Depends(signed_in)):
         visible(cid, role)
         try:
             world.engine.add_note(cid, n.text, STAFF[role], role, world.sim.now)
+        except NotAllowed as err:
+            raise HTTPException(409, str(err))
+        return {"ok": True}
+
+
+@app.post("/api/cases/{cid}/leave")
+def leave(cid: str, p: Leave, role: str = Depends(signed_in)):
+    with world.lock:
+        visible(cid, role)
+        try:
+            world.engine.leave(cid, p.note, STAFF[role], role, world.sim.now)
         except NotAllowed as err:
             raise HTTPException(409, str(err))
         return {"ok": True}

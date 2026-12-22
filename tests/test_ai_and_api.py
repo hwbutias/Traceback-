@@ -451,6 +451,21 @@ def test_finished_work_is_passed_to_the_next_person():
     assert as_["supervisor"].post(url + "/pass", json={"to": "officer", "note": "You do it"}).status_code == 409
 
 
+def test_unfinished_work_can_be_left_for_a_colleague():
+    c.post("/api/reset"); cid = start_story("kwame")["case"]; url = f"/api/cases/{cid}"; officer, boss = as_["officer"], as_["manager"]
+    before = officer.get(url).json(); assert not before["can_leave"] and officer.post(url + "/leave", json={"note": "x"}).status_code == 409     # nobody took it
+    act({"id": cid}, "take"); assert officer.get(url).json()["can_leave"] and c.post(url + "/leave", json={"note": "x"}).status_code == 401
+    assert as_["supervisor"].post(url + "/leave", json={"note": "x"}).status_code == 403 and officer.post(url + "/leave", json={"note": " "}).status_code == 409
+    assert officer.post(url + "/leave", json={"note": "Called the wallet desk. They reply at noon."}).status_code == 200
+    d = officer.get(url).json(); assert d["left"].startswith("Called the wallet") and not d["assigned"] and d["yours"] and cid in ids("officer")
+    assert d["deadline"] == before["deadline"] and d["status"] == before["status"] and d["timeline"][-1]["event"] == "case_left"
+    t = next(t for t in boss.get("/api/team").json() if t["role"] == "officer"); assert t["left"] == 1 and next(i for i in t["items"] if i["case"] == cid)["state"] == "Left unfinished"
+    act({"id": cid}, "take"); assert officer.get(url).json()["left"] == ""                                                # the next person continues
+    assert boss.post(url + "/leave", json={"note": "The officer went home sick."}).status_code == 200 and cid in ids("officer")
+    big = start_story("esi")["case"]; act({"id": big}, "take", "supervisor")
+    assert as_["supervisor"].post(f"/api/cases/{big}/leave", json={"note": "Shift over."}).status_code == 200 and big in ids("supervisor") and big not in ids("officer")
+
+
 def test_a_large_refund_cannot_be_handed_down_even_by_the_manager():
     c.post("/api/reset"); cid = start_story("esi")["case"]; url = f"/api/cases/{cid}"
     for role in ("supervisor", "manager"):
@@ -460,7 +475,7 @@ def test_a_large_refund_cannot_be_handed_down_even_by_the_manager():
 def test_the_manager_sees_who_has_not_done_their_part_but_cannot_decide():
     c.post("/api/reset"); cid = start_story("kwame")["case"]; url = f"/api/cases/{cid}"
     team = {t["role"]: t for t in as_["manager"].get("/api/team").json()}; assert list(team) == ["agent", "officer", "supervisor"]
-    assert all(t["todo"] == t["new"] + t["working"] + t["late"] for t in team.values()) and team["officer"]["todo"] == len(ids("officer"))
+    assert all(t["todo"] == t["new"] + t["left"] + t["working"] + t["late"] for t in team.values()) and team["officer"]["todo"] == len(ids("officer"))
     assert next(i for i in team["officer"]["items"] if i["case"] == cid)["state"] == "Not started"
     act({"id": cid}, "take"); team = {t["role"]: t for t in as_["manager"].get("/api/team").json()}
     assert next(i for i in team["officer"]["items"] if i["case"] == cid)["state"] == "Working on it" and team["officer"]["last"]

@@ -522,7 +522,7 @@ class Engine:
             self._note(c, now, f"{staff} ({role})", "case_taken", f"Moved from {c.assigned}." if c.assigned else "Took the case.")
             if role == "supervisor":
                 c.passed_to = role              # it stays with the supervisor once the late mark is cleared
-            c.assigned, c.pickup_by, c.pickup_missed = staff, None, False
+            c.assigned, c.left, c.pickup_by, c.pickup_missed = staff, "", None, False
             self._save(c)
         return c
 
@@ -547,7 +547,7 @@ class Engine:
     def _hand_over(self, c):
         """When the rules move a case to another role, that person has not started it yet."""
         if c.assigned in STAFF.values() and c.assigned != STAFF.get(self.desk(c)):
-            c.assigned = ""
+            c.assigned = c.left = ""
             self._save(c)
 
     def can_pass(self, c, role) -> list[str]:
@@ -570,7 +570,25 @@ class Engine:
             raise NotAllowed("Say what you did and what they should do next.")
         with self.store.tx():
             self._note(c, now, f"{staff} ({role})", "passed_on", f"To the {STAFF[to].lower()}: {note.strip()}")
-            c.passed_to, c.assigned, c.pickup_by, c.pickup_missed = to, "", None, False
+            c.passed_to, c.assigned, c.left, c.pickup_by, c.pickup_missed = to, "", "", None, False
+            self._save(c)
+        return c
+
+    def can_leave(self, c, role) -> bool:
+        """Someone has taken it, and this is that person or the manager."""
+        at = self.desk(c)
+        return c.open and bool(c.assigned) and self.needs_person(c) and at in STAFF and role in (at, "manager")
+
+    def leave(self, case_id, note, staff, role, now):
+        """Puts an unfinished case back for a colleague in the same role. Every deadline keeps running."""
+        c = self._need_open(case_id)
+        if not self.can_leave(c, role):
+            raise NotAllowed("Nobody has taken this case, so it cannot be left.")
+        if not note.strip():
+            raise NotAllowed("Say what was done and what is left to do.")
+        with self.store.tx():
+            self._note(c, now, f"{staff} ({role})", "case_left", f"For another {STAFF[self.desk(c)].lower()}: {note.strip()}")
+            c.assigned, c.left = "", note.strip()
             self._save(c)
         return c
 

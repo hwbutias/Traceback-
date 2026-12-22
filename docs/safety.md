@@ -23,6 +23,8 @@ Every check must pass, and all are run again at the moment of payment. AI confid
 | Supervisor | Large refunds, late cases, alarms, second approvals, and what was passed up | Decide, pass back, change the mode |
 | Manager | Everything, with the team's progress, the audit log and the report | Move work and add notes. Never approve, decline or record evidence |
 
+Someone who cannot finish a case leaves it for a colleague in the same role, with a note on what was done and what is left. The manager can do this for them. Every deadline keeps running.
+
 Staff can look back at cases they worked on, but only the person whose turn it is can act. A large refund cannot be handed down to an officer, even by the manager.
 
 **Warning points:** card used at another terminal within 10 minutes, 40; three or more cases in 90 days, 20; a phone the customer has not used before, 15. Any warning sends the case to a person. GCB can choose to send only scores of 40 or more (`any_warning_needs_person`). A possible double debit or a customer report always goes to a person. Points never refuse a claim. We check for a new phone, not a new location.

@@ -57,6 +57,7 @@ When a payment fails but the customer is debited, GCB should find it first, tell
 | 26 | A full USSD menu for this service on every network | All nine choices work in English and Twi and fit a 182-character screen. MTN, Telecel and AT open the same menu | Live, simulated |
 | 27 | Each role sees only its own work, and finished work passes to the next person | An officer cannot open a supervisor's case. A case handed on leaves one list and appears in the other, with a note | Live |
 | 28 | One person oversees all three roles | The manager sees what is not started, being worked on, late and done, and can move work, but cannot approve money | Live |
+| 29 | Unfinished work can be left for a colleague | The person, or the manager, says what was done and what is left. The case shows as left unfinished, and the deadline does not stop | Live |
 
 ## Decisions
 
