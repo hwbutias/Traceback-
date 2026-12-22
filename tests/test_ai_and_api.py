@@ -87,7 +87,9 @@ def test_all_demo_stories():
     assert act(kwame, "confirm", "agent", evidence_id=ev["id"]).status_code == 409
     assert act(kwame, "confirm", evidence_id=ev["id"]).status_code == 200
     step(5)
-    assert c.get(f"/api/cases/{kwame['id']}").json()["resolution"] == "reversed_auto"
+    k = c.get(f"/api/cases/{kwame['id']}").json(); assert k["status"] == "awaiting_approval" and k["supplied_by"] == ["Operations officer"]
+    assert act(kwame, "approve").status_code == 409              # the officer who confirmed it cannot also approve it
+    assert act(kwame, "approve", "supervisor").status_code == 200
     assert act(sel, "decline").status_code == 409 and act(sel, "decline", reason="count agrees").status_code == 200
     # Efua's silent failure is reported through the assistant
     s = chat(cust, "9934"); r = say(s, s["options"][0]); r = say(s, "1")
@@ -227,11 +229,11 @@ def test_voice_only_suggests_and_the_customer_decides(monkeypatch):
     s = chat("C0000", "4417"); v = "/api/voice/" + s["session"]; ok = wav(np.zeros(16000))
     before, state = len(web.world.store.get_audit(limit=10**6)), dict(web.world.assistant.sessions[s["session"]])
     for k, say_ in (("yes", "aane"), ("no", "daabi"), ("help", "obi"), ("balance", "balance"), ("five", ""), ("unsure", "")):
-        monkeypatch.setattr(web.twi, "hear", lambda b, k=k: (k, .9))
+        monkeypatch.setattr(web.twi, "hear", lambda b, sure, k=k: (k, .9))
         assert c.post(v, content=ok).json()["say"] == say_
     assert len(web.world.store.get_audit(limit=10**6)) == before and web.world.assistant.sessions[s["session"]] == state
     r = say(s, "aane"); assert "TB-" in r["text"]                       # confirmed: same path as typing
-    monkeypatch.setattr(web.twi, "hear", lambda b: ("yes", .99))
+    monkeypatch.setattr(web.twi, "hear", lambda b, sure: ("yes", .99))
     assert c.post(v, content=ok).json()["say"] == ""                    # no yes or no question is open now
     assert say(s, "balance")["text"] == S["en"]["limits"]
     say(s, "obi"); assert c.post(v, content=ok).status_code == 409      # handed over, so voice stops
@@ -381,3 +383,48 @@ def test_double_debit_and_other_bank_stories_and_report():
     assert "double debit" in d["cause"] and d["status"] == "investigating"
     start_story("visitor"); assert [x["sent"] for x in c.get("/api/overview").json()["shared"]] == [True, True]
     r = c.get("/api/report").json(); assert r["rows"][0]["failures"] >= r["rows"][-1]["failures"] and sum(x["failures"] for x in r["rows"]) == r["failures"]
+
+
+def test_zero_reaches_a_person_on_keypad_channels_only():
+    c.post("/api/reset")
+    for ch in ("voice", "ussd"):
+        s = c.post("/api/chat", json={"customer": "C0001", "channel": ch}).json()
+        text = s["text"]
+        while s["options"] == ["Toa so"]:
+            s = say(s, "1"); text += " " + s["text"]
+        assert "Mia 0" in text
+        assert say(s, "0")["end"] and [b["verified"] for b in web.world.engine.callbacks] == [False]
+        web.world.engine.callbacks.clear()
+    s = chat("C0001", "8820", "voice"); assert say(s, "0")["end"] and web.world.engine.callbacks[-1]["verified"]
+    assert not say(chat("C0000", "4417"), "0")["end"]
+
+
+def test_new_phone_story_shows_points_and_goes_to_a_person():
+    c.post("/api/reset"); r = start_story("adwoa")["case"]; d = c.get(f"/api/cases/{r}").json()
+    assert d["risk"] == 15 and d["risk_why"][0]["points"] == 15 and d["status"] == "awaiting_approval"
+    step(60); assert act(d, "approve").status_code == 200        # valid claim, so an officer can still pay it
+
+
+def test_taking_cases_and_notes_through_the_api():
+    c.post("/api/reset"); cid = start_story("esi")["case"]; url = f"/api/cases/{cid}"
+    assert c.post(url + "/take", json={}).status_code == 401 and c.post(url + "/note", json={"text": "x"}).status_code == 401
+    assert as_["agent"].post(url + "/take", json={}).status_code == 409
+    assert as_["officer"].post(url + "/take", json={}).status_code == 200
+    assert as_["agent"].post(url + "/note", json={"text": "Customer called twice"}).status_code == 200
+    d = c.get(url).json(); assert d["assigned"] == "Operations officer" and d["notes"][0]["by"] == "Call-centre agent"
+    assert [x["id"] for x in as_["officer"].get("/api/cases?view=mine").json()["cases"]] == [cid]
+    assert c.get("/api/cases?view=mine").json()["cases"] == []
+
+
+def test_overview_scores_and_merchant_hotspots():
+    c.post("/api/reset"); o = c.get("/api/overview").json()
+    assert o["scores"]["detection"] >= 90 and o["scores"]["hours"] <= o["scores"]["manual_hours"] / 2
+    assert ("Merchant", "POS-Accra-1") in [(h["kind"], h["name"]) for h in o["hotspots"]]
+    assert c.get("/api/report").json()["merchants"][0]["name"] == "POS-Accra-1"
+
+
+def test_voice_threshold_is_a_bank_setting(monkeypatch):
+    c.post("/api/reset"); seen = []
+    monkeypatch.setattr(web.twi, "hear", lambda wav, sure: (seen.append(sure), ("unsure", .5))[1])
+    web.world.engine.rules.speech_confidence = .8; s = chat("C0001", "8820", "voice")
+    r = c.post(f"/api/voice/{s['session']}", content=b"x").json(); assert seen == [.8] and r["tries"] == 2 and r["say"] == ""

@@ -99,6 +99,7 @@ class Engine:
                 if not c.open:
                     continue
                 self._prioritise(c, now)
+                self._watch_pickup(c, now)
                 if c.status == "auto_pending" and c.execute_at <= now:
                     self._run_auto(c, now)
                 if c.open and c.deadline and now > c.deadline and not c.escalated:
@@ -198,30 +199,37 @@ class Engine:
         if not c.first_type:
             c.first_type = c.type
         c.refund_due = d.amount - max([e.amount for e in failed if e.reason == "PARTIAL_DISPENSE"], default=0)
-        c.flags = self._flags(c)
+        self._assess_risk(c)
         self._prioritise(c, now)
         self._note(c, now, SYSTEM if c.basis != "model" else "AI classifier", "diagnosed",
                    f"{c.type.replace('_', ' ')}: {c.cause}", confidence=c.confidence, basis=c.basis,
                    evidence=[e.id for e in self.evidence[d.id]])
         self._route(c, now)
 
-    def _flags(self, c: Case) -> list[str]:
-        d, out = c.debit, []
+    def _assess_risk(self, c: Case):
+        """Warnings only decide whether a person looks first. They never decline a claim."""
+        d, pts, scored, always = c.debit, self.rules.risk_points, [], []
         end = d.at + timedelta(minutes=self.rules.elsewhere_minutes)
         if d.channel in ("atm_own", "atm_other", "pos"):
             for i in self.by_customer[d.customer]:
                 o = self.debits[i]
                 if i != d.id and d.at < o.at <= end and o.terminal != d.terminal \
                         and i in self.completed and o.channel in ("atm_own", "atm_other", "pos"):
-                    out.append("Card worked at another terminal minutes later")
+                    scored.append(("card_elsewhere", "Card worked at another terminal minutes later"))
                     break
         if self._charged_before(d):
-            out.append("Possible double debit: same receiver and amount minutes earlier")
+            always.append("Possible double debit: same receiver and amount minutes earlier")
         if self._repeats(c) >= self.rules.repeat_count:
-            out.append(f"{self._repeats(c)} cases in {self.rules.repeat_days} days")
+            scored.append(("repeat_claims", f"{self._repeats(c)} cases in {self.rules.repeat_days} days"))
+        known = self.customers[d.customer].device
+        if d.device and known and d.device != known:
+            scored.append(("new_device", "Sent from a phone this customer has not used before"))
         if c.origin == "customer_report":
-            out.append("Opened from a customer report")
-        return out
+            always.append("Opened from a customer report")
+        c.risk_why = [{"name": text, "points": pts[k]} for k, text in scored]
+        c.risk = min(100, sum(pts[k] for k, _ in scored))
+        c.flags = [text for _, text in scored] + always
+        c.needs_review = bool(always) or c.risk >= self.rules.risk_review_from or (self.rules.any_warning_needs_person and bool(scored))
 
     def _charged_before(self, d):
         """An earlier transfer of the same amount to the same person that did go through."""
@@ -295,7 +303,7 @@ class Engine:
                     c.status = "awaiting_approval"
                     self._set(c, now, "approve_refund", owner)
                 # Do not promise a refund while a doubtful claim is with a person.
-                self._message(c, "checking" if c.flags else "refund_coming", now)
+                self._message(c, "checking" if c.needs_review else "refund_coming", now)
         else:
             c.status = "investigating"
             self._set(c, now, "investigate", owner)
@@ -322,7 +330,18 @@ class Engine:
                 "evidence": [e.raw for e in self.evidence[d.id] if e.hard and e.source == "proof"]}
 
     # ---------- money ----------
-    def money_checks(self, c: Case, now, automatic: bool, role: str = "") -> list[dict]:
+    def second_person_needed(self, c) -> set[str]:
+        """Names of staff whose word the refund rests on: they supplied the proof, or overruled a delivery
+        record. One of them alone may not also release the money."""
+        g = self._split(c.debit.id)
+        if any(e.from_system and e.reason == "CLAIM_ACCEPTED" for e in g["claim"]):
+            return set()
+        overruled = any(REASONS[e.reason][0] == "delivered" for e in self.evidence[c.debit.id])
+        if not overruled and any(e.from_system for e in g["failed"]):
+            return set()
+        return {e.confirmed_by for e in g["failed"] if e.confirmed_by}
+
+    def money_checks(self, c: Case, now, automatic: bool, role: str = "", who: str = "") -> list[dict]:
         """Deterministic gate. AI confidence is deliberately not an input."""
         d, r = c.debit, self.rules
         ev = self.evidence[d.id]
@@ -343,7 +362,10 @@ class Engine:
         if not automatic or c.status == "auto_pending":      # automatic refunds are scheduled for after the wait
             check("Bank's own undo has had time to arrive", now >= wait, f"From {wait:%H:%M}")
         check("Amount is valid", 0 < c.refund_due <= d.amount, f"GHS {cedis(c.refund_due)} of {cedis(d.amount)}")
+        people = self.second_person_needed(c)
         if not automatic:
+            check("Checked by one person, approved by another", not people or (who and people - {who}),
+                  f"{', '.join(sorted(people))} supplied the proof, so someone else must approve" if people else "Proof came from a system")
             check("Approver has authority", role == "supervisor" or (role == "officer" and d.amount <= r.supervisor_above),
                   f"Above GHS {cedis(r.supervisor_above)} needs a supervisor" if role else "Nobody is signed in")
             return out
@@ -355,11 +377,13 @@ class Engine:
         check("Evidence amount agrees", hard and all(e.amount == d.amount for e in hard), "Must equal the debit")
         check("Within the customer's daily cap", len(mine) < r.auto_daily_count
               and sum(m for _, m in mine) + c.refund_due <= r.auto_daily_total, f"{len(mine)} automatic today")
-        check("No doubtful-claim flags", not c.flags, "; ".join(c.flags) or "None")
+        check("Proof came from a system, not only from staff", hard and not people, f"Supplied by {', '.join(sorted(people))}" if people else "System record")
+        check(f"Risk score below {r.risk_review_from}", c.risk < r.risk_review_from, f"{c.risk} of 100")
+        check("No warning that needs a person", not c.needs_review, "; ".join(c.flags) or "None")
         return out
 
     def _run_auto(self, c, now):
-        c.flags = self._flags(c)
+        self._assess_risk(c)
         c.checks = self.money_checks(c, now, automatic=True)     # everything is checked again at the last moment
         if all(k["ok"] for k in c.checks):
             self._pay(c, now, SYSTEM, "reversed_auto")
@@ -389,7 +413,7 @@ class Engine:
         if c.type != REAL_FAILURE:
             raise NotAllowed("Only a confirmed failure can be refunded.")
         with self.store.tx():
-            checks = self.money_checks(c, now, automatic=False, role=role)
+            checks = self.money_checks(c, now, automatic=False, role=role, who=staff)
             bad = [f"{k['name']} ({k['detail']})" for k in checks if not k["ok"]]
             if bad:
                 self._note(c, now, staff, "approval_refused", "; ".join(bad))
@@ -460,6 +484,48 @@ class Engine:
             c = self._open(d, now, "customer_report", note)
             self.waiting.pop(d.id, None)
             self._diagnose(c, self._split(d.id), now)
+        return c
+
+    # ---------- who is working on it ----------
+    def _watch_pickup(self, c, now):
+        """A high-priority case must be in a named person's hands within the hour."""
+        if not (self.needs_person(c) and self.rules.band(c.priority) == "high") or c.assigned:
+            c.pickup_by = None
+            return
+        if not c.pickup_by:
+            c.pickup_by = now + timedelta(minutes=self.rules.high_pickup_minutes)
+            self._note(c, now, SYSTEM, "high_priority", f"High priority, {c.priority} of 100. {c.owner} must take it by {c.pickup_by:%d %b %H:%M}.")
+            self._save(c)
+        elif now > c.pickup_by and not c.pickup_missed:
+            c.pickup_missed = True
+            self._note(c, now, SYSTEM, "escalated", f"Nobody took this high-priority case in time. Sent to the {c.owner} supervisor.")
+            self._save(c)
+
+    def take(self, case_id, staff, role, now):
+        c = self._need_open(case_id)
+        if role not in ("officer", "supervisor"):
+            raise NotAllowed("Your role cannot take cases.")
+        if c.assigned == staff:
+            raise NotAllowed("You already have this case.")
+        if c.assigned and role != "supervisor":
+            raise NotAllowed(f"{c.assigned} has this case. A supervisor can move it.")
+        with self.store.tx():
+            self._note(c, now, f"{staff} ({role})", "case_taken", f"Moved from {c.assigned}." if c.assigned else "Took the case.")
+            c.assigned, c.pickup_by, c.pickup_missed = staff, None, False
+            self._save(c)
+        return c
+
+    def add_note(self, case_id, text, staff, role, now):
+        """Any signed-in staff member may add a note, on open and closed cases. Notes are never evidence."""
+        c = self.cases.get(case_id)
+        if c is None:
+            raise NotAllowed("No such case.")
+        if not text.strip():
+            raise NotAllowed("Write the note first.")
+        with self.store.tx():
+            c.notes.append({"at": now.isoformat(), "by": staff, "text": text.strip()})
+            self._note(c, now, f"{staff} ({role})", "note_added", text.strip())
+            self._save(c)
         return c
 
     def _need_open(self, case_id) -> Case:

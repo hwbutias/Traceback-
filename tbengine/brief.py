@@ -26,6 +26,10 @@ def _next(c, engine):
         return f"Nothing. The refund posts at {c.execute_at:%d %b %H:%M} if the bank's own undo has not arrived.", "Money checks"
     if c.status == "awaiting_approval":
         why = [k["name"].lower() for k in c.checks if not k["ok"]]
+        people = engine.second_person_needed(c)
+        if people:
+            return (f"{', '.join(sorted(people))} supplied the proof. A different person must approve or decline the refund of GHS {cedis(c.refund_due)}.",
+                    "Two-person rule")
         return f"Approve or decline the refund of GHS {cedis(c.refund_due)}." + (f" It was not automatic because these checks failed: {', '.join(why)}." if why else ""), "Money checks"
     if c.status == "claim_sent" and c.escalated:
         return (f"{c.debit.partner} is late. Call its dispute desk on {engine.rules.dispute_desks.get(c.debit.partner, '(no number saved)')}, then record the call.",
@@ -54,9 +58,9 @@ def write(c, engine) -> list[dict]:
     if c.urgent:
         out.append({"name": "Urgent", "text": f"{c.urgent}. This moves the case up the queue, not the decision.", "source": "What the customer said"})
     if c.open and engine.rules.band(c.priority) == "high":
-        out.append({"name": "High priority", "text": "Someone should call this customer within the hour.", "source": f"Priority score {c.priority}"})
+        out.append({"name": "High priority", "text": f"{c.assigned} has this case. Call the customer within the hour." if c.assigned else "Someone must take this case and call the customer within the hour.", "source": f"Priority score {c.priority}"})
     if c.flags:
-        out.append({"name": "Take care", "text": "; ".join(c.flags) + ".", "source": "Doubtful-claim checks"})
+        out.append({"name": "Take care", "text": "; ".join(c.flags) + ".", "source": f"Warning checks, {c.risk} of 100"})
     todo, source = _next(c, engine)
     out.append({"name": "Next step", "text": todo, "source": source})
     stage = stage_of(c)

@@ -1,4 +1,4 @@
-"""Finds ATMs, partners and hours that fail far more often than their channel normally does."""
+"""Finds ATMs, partners, merchants and hours that fail far more often than their channel normally does."""
 from collections import defaultdict
 
 from scipy.stats import binom
@@ -19,6 +19,8 @@ def find(engine, now, days=3, min_payments=12, alpha=0.05):
         keys = [("Partner", d.partner, d.family), ("Time of day", f"{d.at.hour:02d}:00–{d.at.hour:02d}:59", d.family)]
         if d.family == "atm":
             keys.append(("ATM", d.terminal, d.family))
+        if d.family == "merchant":
+            keys.append(("Merchant", d.terminal, d.family))
         base_t[d.family] += 1
         base_b[d.family] += fail
         for k in keys:

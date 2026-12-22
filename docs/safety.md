@@ -6,13 +6,19 @@ Every check must pass, and all are run again at the moment of payment. AI confid
 
 **Always:** hard evidence of failure; no record of delivery; not already refunded; the money is with GCB, not another institution; the bank's own undo has had 30 minutes to arrive; the amount is valid.
 
-**Automatic refunds also need:** automatic mode on; GHS 500 or less; a full failure; matching amounts; no more than 2 refunds and GHS 1,000 per customer per day; no doubtful-claim flag.
+**Automatic refunds also need:** automatic mode on; GHS 500 or less; a full failure; matching amounts; no more than 2 refunds and GHS 1,000 per customer per day; no warning; proof that came from a system, not only from staff.
 
 **Staff refunds also need:** an officer, or a supervisor above GHS 2,000.
 
+**Two-person rule:** when the refund rests on what a staff member recorded, confirmed or overruled, a different person must approve it, whatever the amount. An accepted claim from the other institution also counts as independent proof.
+
+**Warning points:** card used at another terminal within 10 minutes, 40; three or more cases in 90 days, 20; a phone the customer has not used before, 15. Any warning sends the case to a person. GCB can choose to send only scores of 40 or more (`any_warning_needs_person`). A possible double debit or a customer report always goes to a person. Points never refuse a claim. We check for a new phone, not a new location.
+
+**High-priority cases** (60 or more) that need a person must be taken by a named person within an hour, or the case is marked and sent to the supervisor.
+
 The role comes from the staff sign-in on the server. Nothing the browser sends can change it, and every decision is logged under the signed-in account. Eight wrong passwords from one place in five minutes blocks further tries from there.
 
-"Hard evidence" is a known message format matched on the exact reference, or anything a named person has confirmed. An AI reading or a guessed match never counts until someone confirms it.
+"Hard evidence" is a known message format matched on the exact reference, or anything a named person has confirmed (which then needs the two-person rule). An AI reading or a guessed match never counts until someone confirms it.
 
 If the bank's undo or a delivery record arrives after a refund, TraceBack raises an alarm. It does not take money back.
 

@@ -85,7 +85,7 @@ def make_customers(rng: random.Random, n=600) -> list[Customer]:
         # The 099 prefix is a placeholder so no message can ever point at a real phone.
         out.append(Customer(f"C{i:04d}", f"{rng.choice(FIRST)} {rng.choice(LAST)}", f"0990{i:06d}", f"10{rng.randrange(10**8):08d}",
                             rng.choices(["en", "tw"], [55, 45])[0], rng.choices(["whatsapp", "sms", "voice"], [50, 30, 20])[0],
-                            rng.choice([5000, 10000, 20000, 30000, 50000])))
+                            rng.choice([5000, 10000, 20000, 30000, 50000]), f"phone-{i:04d}"))
     return out
 
 
@@ -113,7 +113,7 @@ class Factory:
         return f"{ {'pos': 'POS', 'ghqr': 'QR', 'online': 'WEB'}[channel]}-{r.choice(TOWNS)}-{r.randint(1, 12)}", a
 
     def make(self, cust: Customer, channel: str, at: datetime, scenario: str, amount=None, terminal=None,
-             partner=None, balance=None, switch=None, tidy=False, payee="") -> Payment:
+             partner=None, balance=None, switch=None, tidy=False, payee="", device="") -> Payment:
         r, k = self.rng, kind_of(channel)
         self.n += 1
         t, p = self.place(channel)
@@ -123,7 +123,9 @@ class Factory:
         did = f"{self.prefix}{self.n:06d}"
         d = Debit(did, f"GCB{at:%m%d}{r.randrange(10**8):08d}", cust.id, channel, amount, at, terminal or t, partner or p,
                   balance or int(amount * r.choice([1.05, 1.3, 2, 4, 8, 15])),
-                  (payee or f"****{zlib.crc32(did.encode()) % 10000:04d}") if k.startswith("transfer") else "")
+                  (payee or f"****{zlib.crc32(did.encode()) % 10000:04d}") if k.startswith("transfer") else "",
+                  # About 3 in 100 transfers come from a phone the customer has not used before.
+                  (device or (f"phone-new-{did}" if not tidy and zlib.crc32(b"dev" + did.encode()) % 100 < 3 else cust.device)) if k.startswith("transfer") else "")
         ev, say = [], lambda src, raw, mins, amt=amount: ev.append(self._ev(d, src, raw, mins, amt, tidy))
         n = r.randint(10, 99)
         ok, bad, wait = (DELIVERED_RAW[k].format(n=n), r.choice(FAILED_RAW[k]).format(n=n), PENDING_RAW[k].format(n=n))
@@ -192,14 +194,17 @@ def make_payments(customers, start: datetime, days: float, n: int, seed: int, he
     names, weights = list(SCENARIOS), [v[0] for v in SCENARIOS.values()]
     hours = [1, 1, 1, 1, 1, 2, 4, 7, 9, 10, 10, 10, 11, 10, 9, 9, 10, 11, 11, 9, 6, 4, 2, 1]
     sick_atm, sick_partner = "GCB-ATM-Kumasi-2", "Wallet operator 2"
+    busy_shop = "POS-Accra-1", "Acquirer X"
     for _ in range(n):
         day = r.randrange(max(1, int(days)))
         at = start + timedelta(days=day, hours=r.choices(range(24), hours)[0], seconds=r.randrange(3600))
         ch = r.choices(list(MIX), list(MIX.values()))[0]
         term, partner = f.place(ch)
+        if ch == "pos" and r.random() < .2:            # one large shop takes a fifth of card payments
+            term, partner = busy_shop
         sc = r.choices(names, weights)[0]
-        # Two planted trouble spots for the hotspot detector to find.
-        if (term == sick_atm and r.random() < .45) or (partner == sick_partner and day == trouble_day and r.random() < .30):
+        # Three planted trouble spots for the hotspot detector to find.
+        if (term in (sick_atm, busy_shop[0]) and r.random() < .45) or (partner == sick_partner and day == trouble_day and r.random() < .30):
             sc = "clear_failure"
         out.append(f.make(r.choice(customers), ch, at, sc, terminal=term, partner=partner))
     return sorted(out, key=lambda p: p.debit.at)

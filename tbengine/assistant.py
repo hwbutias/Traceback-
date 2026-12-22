@@ -17,6 +17,7 @@ from .models import DELIVERED, HOLD, cedis
 S = {
     "en": {
         "hello": "Hello, this is TraceBack for GCB. To protect you, enter the last 4 digits of your account number. Never share your PIN.",
+        "zero": " Press 0 at any time to talk to a person.",
         "bad_id": "That does not match. Please try the last 4 digits of your account number again.",
         "locked": "I could not verify you, so I am passing you to a person. Nothing has changed on your account.",
         "is_this": "We see a GHS {amt} {what} at {when} that did not complete. Is this the one?",
@@ -27,6 +28,7 @@ S = {
         "what_wrong": "GHS {amt} at {when}. What happened?",
         "opened": "Thank you. I have opened case {ref} and staff will check the records. Our records show this payment as completed, so a person must look at it. Ref {ref}.",
         "pin": "Please never share your PIN or password. I have not kept it. GCB will never ask for it.",
+        "human_unknown": "I am passing you to a person. They will check who you are first. Never share your PIN.",
         "human": "I am passing you to a person with your case notes, so you will not have to repeat yourself.",
         "limits": "I can only check your payments and report problems. I cannot move money or change decisions.",
         "anything": "Anything else?", "bye": "Thank you. We will message you when anything changes.",
@@ -43,6 +45,7 @@ S = {
     },
     "tw": {
         "hello": "Akwaaba. Yɛyɛ TraceBack a ɛwɔ GCB. Sɛ yɛbɛbɔ wo ho ban nti, kyerɛw wo akontaa nɔma no mu nɔma 4 a etwa toɔ. Mfa wo PIN nkyerɛ obiara.",
+        "zero": " Mia 0 bere biara a wopɛ sɛ wo ne obi kasa.",
         "bad_id": "Ɛne nea yɛwɔ no nhyia. Yɛsrɛ wo, san kyerɛw wo akontaa nɔma no mu nɔma 4 a etwa toɔ.",
         "locked": "Mantumi anhu sɛ ɛyɛ wo, enti mede wo rekɔma obi. Hwee nsesae wɔ wo akontaa no mu.",
         "is_this": "Yɛhu {what}, GHS {amt}, {when}, a anwie yie. Ɛyɛ eyi anaa?",
@@ -53,6 +56,7 @@ S = {
         "what_wrong": "GHS {amt}, {when}. Ɛdeɛn na ɛsiiɛ?",
         "opened": "Yɛda wo ase. Mabue asɛm {ref}. Yɛn nkrataa kyerɛ sɛ ɛkɔɔ yie, enti obi bɛhwɛ mu yie. Ref {ref}.",
         "pin": "Yɛsrɛ wo, mfa wo PIN nkyerɛ obiara da. Mankora. GCB remmisa da.",
+        "human_unknown": "Mede wo rekɔma obi. Wɔbɛdi kan ahwɛ sɛ ɛyɛ wo. Mfa wo PIN nkyerɛ obiara.",
         "human": "Mede wo ne wo nsɛm rekɔma obi, enti ɛho nhia sɛ woka bio.",
         "limits": "Metumi ahwɛ sika a wode adi dwuma na mabɔ ɔhaw ho amanneɛ nko ara. Mentumi mfa sika nkɔ baabiara.",
         "anything": "Biribi foforɔ wɔ hɔ?", "bye": "Yɛda wo ase. Sɛ biribi sesa a, yɛbɛbɔ wo amanneɛ.",
@@ -80,6 +84,8 @@ WORDS = {
 }
 
 
+KEYPAD = ("ussd", "voice")
+
 # Amounts are recognised but not used: only 5 and 10 cedis were ever tested.
 SPOKEN = {"yes": "Aane (yes)", "no": "Daabi (no)", "help": "Boa me (help me)", "balance": "Me sika no aka sɛn (how much money is left)"}
 
@@ -87,7 +93,7 @@ SPOKEN = {"yes": "Aane (yes)", "no": "Daabi (no)", "help": "Boa me (help me)", "
 def stage_of(c):
     """Which approved message fits this case now."""
     stage = STAGE.get(c.status, "checking") if c.open else DONE.get(c.resolution, "checking")
-    return "checking" if stage == "refund_coming" and (c.flags or c.type in (HOLD, DELIVERED)) else stage
+    return "checking" if stage == "refund_coming" and (c.needs_review or c.type in (HOLD, DELIVERED)) else stage
 
 
 class Assistant:
@@ -100,7 +106,8 @@ class Assistant:
         sid = secrets.token_hex(8)
         self.sessions[sid] = {"cust": cust, "channel": channel, "lang": cust.language, "state": "verify", "tries": 0, "choices": [],
                               "after": debit if debit in self.e.by_customer[cust.id] else ""}      # tapped in the app
-        return self._out(sid, "hello")
+        words = S[cust.language]
+        return self._out(sid, "hello", raw=words["hello"] + words["zero"] if channel in KEYPAD else None)
 
     def own_words(self, sid, text):
         """True when the message is a sentence to understand, not a menu choice, a code or a secret."""
@@ -125,6 +132,8 @@ class Assistant:
         if not s or s["state"] == "over":
             return {"session": sid, "text": "", "options": [], "end": True}
         text = text.strip()[:500]
+        if text == "0" and s["channel"] in KEYPAD:
+            return self._zero(sid, s, now)
         if s["state"] == "verify":
             return self._verify(sid, s, text, now)
         if self._secret(text):
@@ -194,6 +203,14 @@ class Assistant:
             self.e.ask_for_person(s["cust"].id, s["channel"], now, verified=False)
             return self._out(sid, "locked", end=True)
         return self._out(sid, "bad_id")
+
+    def _zero(self, sid, s, now):
+        """0 always reaches a person, even before the account check. Staff are told if it was not passed."""
+        if s["state"] == "open":
+            return self._do(sid, s, ("human",), now)
+        s["state"] = "over"
+        self.e.ask_for_person(s["cust"].id, s["channel"], now, verified=False)
+        return self._out(sid, "human_unknown", end=True)
 
     def _status(self, sid, s, now):
         mine = sorted((self.e.cases[self.e.case_of[i]] for i in self.e.by_customer[s["cust"].id] if i in self.e.case_of),

@@ -35,7 +35,12 @@ class BankRules:
     auto_daily_total: int = 100_000
     supervisor_above: int = 200_000          # GHS 2,000 needs a supervisor
     auto_wait_minutes: int = 30              # leave time for the bank's own undo first
-    elsewhere_minutes: int = 15              # card worked elsewhere this soon after
+    elsewhere_minutes: int = 10              # card worked elsewhere this soon after
+    # Warning points. They only decide whether a person looks before a refund. They never decline a claim.
+    # By default ANY warning goes to a person. If GCB turns that off, only scores from `risk_review_from` do.
+    any_warning_needs_person: bool = True
+    risk_points: dict = field(default_factory=lambda: {"card_elsewhere": 40, "repeat_claims": 20, "new_device": 15})
+    risk_review_from: int = 40
     repeat_days: int = 90
     repeat_count: int = 3
     double_debit_minutes: int = 10           # the same transfer again this soon after
@@ -58,6 +63,9 @@ class BankRules:
     priority_repeat_days: int = 7
     high_from: int = 60
     medium_from: int = 30
+    high_pickup_minutes: int = 60            # a named person must take a high-priority case this soon
+    speech_confidence: float = 0.65          # below this the caller is asked again
+    speech_tries: int = 2                    # then the caller is sent to the keypad
     # Who to ring when a claim is late. PLACEHOLDER numbers, not real ones.
     dispute_desks: dict = field(default_factory=lambda: {
         "Bank A": "099 555 0101", "Bank B": "099 555 0102", "Bank C": "099 555 0103", "Bank D": "099 555 0104",
@@ -70,6 +78,10 @@ class BankRules:
     def __post_init__(self):
         if self.mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
+        if not 1 <= self.risk_review_from <= self.risk_points["card_elsewhere"]:
+            raise ValueError("a card used elsewhere must always reach a person: check risk_review_from and risk_points")
+        if not 0 < self.speech_confidence <= 1 or self.speech_tries < 1:
+            raise ValueError("speech_confidence must be above 0 and at most 1, and speech_tries at least 1")
         for ch, (amount, unit) in self.refund_within.items():
             if unit not in UNITS or type(amount) is not int or amount < 1:
                 raise ValueError(f"refund_within for {ch} must be a whole number and one of {UNITS}")

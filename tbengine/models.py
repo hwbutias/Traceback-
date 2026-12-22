@@ -32,6 +32,7 @@ class Customer:
     language: str = "en"          # en | tw
     contact: str = "whatsapp"     # whatsapp | sms | voice
     typical: int = 20000
+    device: str = ""              # phone registered for the app, if known
 
 
 @dataclass
@@ -46,6 +47,7 @@ class Debit:
     partner: str         # who holds the proof of delivery
     balance_before: int
     payee: str = ""       # masked receiver of a transfer
+    device: str = ""      # phone that sent it, if known
 
     @property
     def family(self) -> str:
@@ -75,6 +77,11 @@ class Evidence:
         until a named person has confirmed it."""
         if self.confirmed_by:
             return True
+        return self.from_system
+
+    @property
+    def from_system(self) -> bool:
+        """Proof that no person had to supply or interpret."""
         return self.read_by == "rules" and self.match == "exact"
 
 
@@ -97,6 +104,13 @@ class Case:
     priority: int = 0
     priority_why: list = field(default_factory=list)
     flags: list = field(default_factory=list)
+    risk: int = 0                       # warning points, 0-100
+    risk_why: list = field(default_factory=list)
+    needs_review: bool = False          # a person must look before any refund
+    assigned: str = ""                  # who has taken the case
+    pickup_by: datetime | None = None   # a high-priority case must be taken by then
+    pickup_missed: bool = False
+    notes: list = field(default_factory=list)
     checks: list = field(default_factory=list)
     refund_due: int = 0
     execute_at: datetime | None = None

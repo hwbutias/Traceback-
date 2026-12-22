@@ -70,14 +70,15 @@ class Simulator:
                 continue
             self.credit -= 1
             p = self.truth[c.debit.id]
+            # The one who checks the records is never the one who approves.
             who, role = ("Simulated supervisor", "supervisor") if c.debit.amount > self.e.rules.supervisor_above \
-                else ("Simulated officer", "officer")
+                else ("Simulated officer 2", "officer")
             if c.status == "investigating":
                 if p.truth == REAL_FAILURE:
-                    self.e.record_check(c.id, "failed", "source records checked", who, role, self.now)
+                    self.e.record_check(c.id, "failed", "source records checked", "Simulated officer 1", "officer", self.now)
                 elif any(REASONS[x.reason][0] == "delivered" for x in self.e.evidence[c.debit.id]):
-                    self.e.record_check(c.id, "delivered", "source records checked", who, role, self.now)
+                    self.e.record_check(c.id, "delivered", "source records checked", "Simulated officer 1", "officer", self.now)
                 else:
-                    continue                 # nothing to go on yet; wait for the other side
-            if c.status == "awaiting_approval":
+                    self.credit += 1         # nothing to go on yet; wait for the other side
+            elif c.status == "awaiting_approval":
                 self.e.approve(c.id, who, role, self.now, "Evidence checked")

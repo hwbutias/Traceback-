@@ -1,83 +1,90 @@
 {
   "seed": 2027,
   "payments": 3000,
-  "planted_problems": 543,
-  "cases": 569,
+  "planted_problems": 557,
+  "cases": 580,
   "detection_pct": {
-    "atm": 96.4,
-    "merchant": 98.6,
-    "transfer": 97.6
+    "atm": 97.8,
+    "merchant": 96.4,
+    "transfer": 97.1
   },
   "detection_n": {
-    "atm": 196,
-    "merchant": 140,
-    "transfer": 207
+    "atm": 182,
+    "merchant": 169,
+    "transfer": 206
   },
   "case_type_pct": {
-    "atm": 96.8,
-    "merchant": 94.9,
-    "transfer": 94.6
+    "atm": 97.8,
+    "merchant": 96.3,
+    "transfer": 96.0
   },
-  "case_type_all_pct": 95.5,
-  "first_diagnosis_pct": 94.5,
-  "cause_pct": 81.3,
-  "cause_n": 327,
+  "case_type_all_pct": 96.7,
+  "first_diagnosis_pct": 95.4,
+  "cause_pct": 86.4,
+  "cause_n": 337,
   "cause_with_proof_pct": 100.0,
   "missed_by_scenario": {
+    "late_undo": 2,
     "silent_failure": 14
   },
   "false_alarm_pct": 1.6,
   "told_within_1h_pct": 100.0,
-  "median_minutes_to_tell": 12.5,
+  "median_minutes_to_tell": 12.6,
   "median_hours_to_refund": 0.6,
-  "assumed_manual_hours": 53.8,
+  "assumed_manual_hours": 52.6,
   "faster_pct": 98.9,
   "atm_on_time_pct": {
-    "atm_other": 95.2,
-    "atm_own": 93.5
+    "atm_other": 100.0,
+    "atm_own": 94.0
   },
   "atm_on_time_n": {
-    "atm_other": 42,
-    "atm_own": 77
+    "atm_other": 35,
+    "atm_own": 67
   },
   "atm_detected_but_late": 0,
-  "refunds": 304,
-  "automatic_refunds": 230,
+  "refunds": 314,
+  "automatic_refunds": 181,
   "wrong_automatic_refunds": 0,
   "double_refunds": 0,
   "refunds_backed_and_logged_pct": 100.0,
   "refunds_on_ai_confidence_alone": 0,
   "audit": {
     "ok": true,
-    "entries": 4491,
+    "entries": 4513,
     "broken_at": null
   },
   "hotspots": [
     {
+      "kind": "Merchant",
+      "name": "POS-Accra-1",
+      "payments": 57,
+      "failures": 30
+    },
+    {
       "kind": "ATM",
       "name": "GCB-ATM-Kumasi-2",
-      "payments": 29,
-      "failures": 16
+      "payments": 32,
+      "failures": 18
     },
     {
       "kind": "Partner",
       "name": "Wallet operator 2",
-      "payments": 35,
-      "failures": 18
+      "payments": 36,
+      "failures": 14
     }
   ],
-  "classifier_no_proof_pct": 90.7,
-  "classifier_n": 419,
+  "classifier_no_proof_pct": 90.5,
+  "classifier_n": 411,
   "classifier_calibration": [
     {
-      "said": 75,
-      "right": 87.9,
-      "n": 91
+      "said": 78,
+      "right": 90.0,
+      "n": 10
     },
     {
       "said": 91,
-      "right": 91.5,
-      "n": 328
+      "right": 90.5,
+      "n": 401
     }
   ],
   "reader_unseen_wording": "13/13",

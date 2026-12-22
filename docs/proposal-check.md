@@ -36,6 +36,19 @@ Checked on 22 December 2026 against the approved proposal. Everything runs on sy
 
 Doubtful claims are stricter than the document: any single warning sends the case to a person.
 
+## Added for the MVP priority brief
+
+| Priority | What was added | Where to see it |
+|---|---|---|
+| P1 | Two-person rule: whoever supplies the proof cannot approve the refund | Efua's and Kwame's stories |
+| P1, P3 | Warning points out of 100, including a new phone | Selorm's (40) and Adwoa's (15) stories |
+| P3 | High-priority cases must be taken within an hour, or they are escalated | Overview, and "Working on it" on a case |
+| P3 | Staff can take a case, see their own cases and add notes | Cases, signed in |
+| P4 | Press 0 for a person at any point on USSD and calls. The speech confidence limit and number of tries are settings | Yaw's phone |
+| P5 | Shops with the most failures; detection rate and time to return money on Overview | Overview and Report |
+
+Not covered: a new location as a warning, and saving open cases across a restart.
+
 ## Not done yet
 
 - **Tests with people:** 5–8 bank staff, 10–15 customers, and the 85% unassisted completion target.

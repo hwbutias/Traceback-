@@ -14,7 +14,7 @@ pip install -r requirements.txt
 uvicorn tbengine.app:app
 ```
 
-Open http://localhost:8000, or try the [live demo](https://traceback-demo.onrender.com). On **Overview**, play any of the eleven stories, then move the clock forward to see what happens next.
+Open http://localhost:8000, or try the [live demo](https://traceback-demo.onrender.com). On **Overview**, play any of the twelve stories, then move the clock forward to see what happens next.
 
 | Option | Setting |
 |---|---|
@@ -40,7 +40,7 @@ python -m tbengine.check_words          # customers' own words; add --gemini for
 | Limits, deadlines, owners | `config.py` | Bank of Ghana refund limits, plus placeholders for GCB to replace |
 | Known message formats | `codes.py` | Maps them to standard reason codes |
 | AI | `ai.py` | Reads unfamiliar wording; suggests a case type when no proof exists |
-| Hotspots | `hotspots.py` | Finds ATMs, partners and hours failing more than normal |
+| Hotspots | `hotspots.py` | Finds ATMs, partners, shops and hours failing more than normal |
 | Customer assistant | `assistant.py`, `messages.py` | WhatsApp, app, USSD and phone, English and draft Twi |
 | Customers' own words | `listen.py` | Links a sentence in English, Pidgin or Twi to one of the customer's payments, for them to confirm |
 | Case brief | `brief.py` | What happened, what proves it, what to do and what to say, each with its source |
@@ -55,7 +55,9 @@ See [what we promised and what works](docs/proposal-check.md), [where our rules 
 ## Known limits
 
 - Staff sign-in uses three shared role accounts. A real bank needs one account per person and its own single sign-on. Visitors can read everything without signing in, so do not put real data here.
-- Open cases live in memory and the demo world is rebuilt at start-up.
+- Open cases live in memory and the demo world is rebuilt at start-up, so a restart loses them.
+- The two-person rule compares sign-in accounts. With shared accounts it cannot tell two people using the same one apart. If the supervisor supplies the proof for a refund above GHS 2,000, a second supervisor is needed, and the demo has only one.
+- "Problems found" on Overview is measured against answers planted in the synthetic data. A real bank has no such answers.
 - The Twi has not been checked by native speakers.
 - WhatsApp, SMS, USSD and calls are simulated. Twi speech covers only a few commands (yes, no, help, how much is left), and has [not been tested on real calls](speech/README.md).
 - Gemini has had one small live check: `gemini-3.5-flash-lite` read 8 of 10 difficult phrases correctly, against 4 of 10 for the local model. We wrote the phrases, so real logs may differ. A free key allows few calls a minute; when calls fail, the local model takes over for a minute.

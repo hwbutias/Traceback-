@@ -153,14 +153,16 @@ def test_conflicting_records_go_to_a_person_and_their_finding_settles_it(w):
     assert c.type == UNDETERMINED and c.status == "investigating"
     w.e.record_check(c.id, "failed", "cash count is over by 500", "Ann", "officer", w.now)
     w.at(35)
-    assert len(w.e.store.all_reversals()) == 1
+    assert c.status == "awaiting_approval" and not w.e.store.all_reversals()     # Ann overruled a record, so not automatic
+    w.e.approve(c.id, "Bea", "officer", w.now); assert len(w.e.store.all_reversals()) == 1
 
 
 def test_lost_reference_matches_but_is_not_hard_evidence(w):
     d = w.debit(); w.ev(d, "switch", "RC=00"); e = w.ev(d, "proof", "DISP-ERR E1", ref=""); w.at(60)
     c = w.case(d); assert e.match == "probable" and c.type == REAL_FAILURE and c.status == "investigating"
     w.e.confirm_reading(c.id, e.id, "Ann", "officer", w.now); w.at(65)
-    assert len(w.e.store.all_reversals()) == 1
+    assert c.status == "awaiting_approval" and not w.e.store.all_reversals()
+    w.e.approve(c.id, "Bea", "officer", w.now); assert len(w.e.store.all_reversals()) == 1
 
 
 def test_lookalike_payments_are_never_guessed(w):
@@ -195,7 +197,7 @@ def test_ai_reading_of_success_does_not_silently_clear_a_payment():
 
 
 def test_card_working_elsewhere_blocks_automatic_refund(w):
-    d = w.fail(); o = w.debit(amount=20000, at=T0 + timedelta(minutes=12), terminal="ATM-2")
+    d = w.fail(); o = w.debit(amount=20000, at=T0 + timedelta(minutes=8), terminal="ATM-2")
     w.ev(o, "switch", "RC=00"); w.ev(o, "proof", "DISP-OK 1 NOTES TAKEN"); w.at(25); w.at(31)
     assert w.case(d).status == "awaiting_approval" and w.case(d).flags
 
@@ -221,7 +223,9 @@ def test_silent_failure_can_be_reported_and_needs_a_person(w):
     assert c.status == "investigating" and w.e.customer_report(d.id, "again", w.now) is c
     w.e.record_check(c.id, "failed", "cash count over", "Ann", "officer", w.now)
     assert c.status == "awaiting_approval"
-    w.e.approve(c.id, "Ann", "officer", w.now); assert c.resolution == "reversed_staff"
+    with pytest.raises(NotAllowed, match="someone else must approve"):
+        w.e.approve(c.id, "Ann", "officer", w.now)
+    w.e.approve(c.id, "Bea", "officer", w.now); assert c.resolution == "reversed_staff"
 
 
 def test_overdue_case_escalates(w):
@@ -359,7 +363,7 @@ def test_double_debit_goes_to_a_person_and_can_then_be_refunded_once(w):
     w.at(24 * 60); assert not w.e.store.all_reversals()
     w.e.record_check(c.id, "failed", "Bank A shows one credit only", "O", "officer", w.now)
     assert c.status == "awaiting_approval"                       # flagged, so still not automatic
-    w.e.approve(c.id, "O", "officer", w.now); assert len(w.e.store.all_reversals()) == 1
+    w.e.approve(c.id, "P", "officer", w.now); assert len(w.e.store.all_reversals()) == 1
 
 
 def test_two_real_transfers_are_not_called_double(w):
@@ -382,3 +386,85 @@ def test_other_banks_get_proof_only_when_it_is_certain(w):
     a = w.e.help_other_bank("ATM withdrawal", "Bank D", "R1", "ATM", 100, "DISP-ERR E1", T0)
     b = w.e.help_other_bank("ATM withdrawal", "Bank D", "R2", "ATM", 100, "strange words", T0)
     assert a["sent"] and not b["sent"] and not w.e.store.all_reversals()
+
+
+# ---------- rules from the MVP priority brief ----------
+def check_of(c, name):
+    return next(k["ok"] for k in c.checks if k["name"].startswith(name))
+
+
+def test_risk_points_send_a_case_to_a_person_from_40(w):
+    d = w.fail(amount=10000); c = w.case(d); assert c.risk == 0 and not c.needs_review
+    o = w.debit(amount=20000, at=T0 + timedelta(minutes=8), terminal="ATM-2")
+    w.ev(o, "switch", "RC=00"); w.ev(o, "proof", "DISP-OK 1 NOTES TAKEN"); w.at(25); w.at(31)
+    assert c.risk == 40 and c.needs_review and not check_of(c, "Risk score") and not w.e.store.all_reversals()
+    w.e.approve(c.id, "Ann", "officer", w.now)                    # a warning never blocks a valid claim for good
+    assert c.resolution == "reversed_staff"
+
+
+@pytest.mark.parametrize("strict,automatic", [(True, False), (False, True)])
+def test_any_warning_needs_a_person_unless_the_bank_chooses_the_40_point_rule(strict, automatic):
+    w = World(any_warning_needs_person=strict); w.e.customers["C1"].device = "old"
+    d = w.debit(channel="transfer_bank", amount=20000); d.device = "new"
+    w.ev(d, "proof", "GIP STATUS=RJCT AC04"); w.at(12); w.at(31); c = w.case(d)
+    assert c.risk == 15 and len(w.e.store.all_reversals()) == automatic and c.needs_review != automatic
+
+
+def test_warnings_add_up(w):
+    w.e.customers["C1"].device = "old"
+    for i in range(2):
+        w.fail(amount=60000 + i * 1000, terminal=f"ATM-{i}")
+    d = w.debit(channel="transfer_bank", amount=20000); d.device = "new"; w.ev(d, "proof", "GIP STATUS=RJCT AC04"); w.at(12)
+    assert w.case(d).risk == 35 and w.case(d).status == "awaiting_approval"
+
+
+def test_a_rules_file_cannot_let_a_card_used_elsewhere_through():
+    for bad in (dict(risk_review_from=41), dict(risk_review_from=0), dict(speech_confidence=0), dict(speech_tries=0)):
+        with pytest.raises(ValueError): BankRules(**bad)
+
+
+def test_one_person_can_never_create_the_proof_and_release_the_money(w):
+    d = w.debit(amount=10000); w.ev(d, "switch", "RC=00"); w.at(31); c = w.case(d)
+    w.e.record_check(c.id, "failed", "cash count over", "Ann", "officer", w.now); w.at(24 * 60)
+    assert not w.e.store.all_reversals() and c.status == "awaiting_approval"
+    with pytest.raises(NotAllowed, match="someone else"):
+        w.e.approve(c.id, "Ann", "officer", w.now)
+    w.e.record_check(c.id, "failed", "journal agrees", "Bea", "officer", w.now)      # two people checked, so either may approve
+    w.e.approve(c.id, "Ann", "officer", w.now); assert len(w.e.store.all_reversals()) == 1
+
+
+def test_an_accepted_claim_backs_up_a_staff_check(w):
+    d = w.debit(channel="atm_other", amount=10000); w.ev(d, "switch", "RC=00"); w.at(31); c = w.case(d)
+    w.e.record_check(c.id, "failed", "other bank's journal", "Ann", "officer", w.now); assert c.status == "claim_sent"
+    w.ev(d, "claim", "CLAIM ACCEPTED", 60); w.at(60); w.at(65); assert c.resolution == "reversed_auto"
+
+
+def high(w):
+    w.e.customers["C1"].contact = "voice"
+    d = w.debit(amount=95000); w.ev(d, "proof", "DISP-ERR E1"); w.at(10); c = w.case(d)
+    w.e.mark_urgent(c.id, "School fees", w.now); w.at(8 * 60); assert w.e.rules.band(c.priority) == "high"
+    return c
+
+
+def test_high_priority_must_be_taken_within_the_hour(w):
+    c = high(w); assert c.pickup_by == w.now + timedelta(hours=1) and not c.pickup_missed
+    w.at(9 * 60 + 5); assert c.pickup_missed
+    assert [t["event"] for t in c.timeline].count("high_priority") == 1
+    w.at(9 * 60 + 10); assert sum("Nobody took" in t["text"] for t in c.timeline) == 1
+
+
+def test_taking_a_case_stops_the_pickup_clock_and_sets_the_owner(w):
+    c = high(w)
+    with pytest.raises(NotAllowed): w.e.take(c.id, "Cal", "agent", w.now)
+    w.e.take(c.id, "Ann", "officer", w.now); w.at(12 * 60)
+    assert c.assigned == "Ann" and not c.pickup_missed and c.pickup_by is None
+    with pytest.raises(NotAllowed, match="Ann has this case"): w.e.take(c.id, "Bea", "officer", w.now)
+    w.e.take(c.id, "Sue", "supervisor", w.now); assert c.assigned == "Sue"
+
+
+def test_notes_are_logged_and_never_count_as_evidence(w):
+    d = w.debit(amount=10000); w.ev(d, "switch", "RC=00"); w.at(31); c = w.case(d); n = len(w.e.evidence[d.id])
+    w.e.add_note(c.id, "Customer says no cash came out", "Cal", "agent", w.now); w.at(60)
+    assert c.notes[0]["by"] == "Cal" and len(w.e.evidence[d.id]) == n and not w.e.store.all_reversals()
+    with pytest.raises(NotAllowed): w.e.add_note(c.id, "  ", "Cal", "agent", w.now)
+    assert w.e.store.get_audit(c.id)[0]["event"] == "note_added"

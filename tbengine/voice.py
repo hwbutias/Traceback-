@@ -91,11 +91,11 @@ class TwiCommands:
         o = np.exp(o - o.max())
         return o / o.sum()
 
-    def hear(self, wav: bytes) -> tuple[str, float]:
+    def hear(self, wav: bytes, sure: float = SURE) -> tuple[str, float]:
         """('yes', 0.98), or ('unsure', confidence) when it should ask again."""
         a = speech(read_wav(wav))
         if a is None:
             return "silence", 0.0
         p = self.probabilities(a)
         k, conf = CLASSES[int(p.argmax())], float(p.max())
-        return (k if conf >= SURE and k != "other" else "unsure"), conf
+        return (k if conf >= sure and k != "other" else "unsure"), conf
