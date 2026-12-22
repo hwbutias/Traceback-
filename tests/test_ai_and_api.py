@@ -527,11 +527,20 @@ def test_every_twi_phrase_a_caller_can_hear_has_a_recording():
 
 def test_amounts_and_times_are_said_in_twi_words():
     from tbengine.speak import clips, pieces
-    assert pieces("GHS 1,250.50 22/12 13:05 Ref TB-0012.") == ["sidi", "apem", "ahanu", "aduonum", "ne pɛsewa", "aduonum", "ɛda a ɛtɔ so aduonu mmienu", "awia dɔnko", "apa ho simma", "enum"]
+    assert pieces("GHS 1,250.50 22/12 13:05 Ref TB-0012.") == ["sidi", "apem", "ahanu", "aduonum", "ne pɛsewa", "aduonum", "ɛda a ɛtɔ so", "aduonu", "mmienu", "awia", "dɔnko", "apa ho simma", "enum"]
     assert pieces("GHS 20,000") == ["sidi", "mpem", "aduonu"] and pieces("GHS 0.05") == ["sidi", "siro", "ne pɛsewa", "enum"]
     assert pieces("GHS 2,000,000") is None and clips("GHS 2,000,000") == [] and clips("Saa nsɛm yi nni hɔ da") == []        # never half a message
     for n in range(1, 100_000, 37):
         assert clips(f"GHS {n:,}")
+
+
+def test_no_recorded_number_sounds_like_a_different_number():
+    import sys; sys.path.insert(0, "speech")
+    from number_check import unclear
+    from tbengine import speak
+    scores = json.loads(open("speech/say-scores.json", encoding="utf-8").read())
+    assert set(scores) == set(speak.everything()) and all(s["file"] == speak.name(w) for w, s in scores.items())
+    assert unclear(scores) == {}
 
 
 def test_a_customer_who_cannot_read_only_has_to_answer_and_listen():

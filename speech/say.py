@@ -5,6 +5,8 @@ Each phrase is spoken up to TAKES times. The take the listener writes down most 
 Needs torch, torchaudio, torchcodec, transformers, coqui-tts and ffmpeg.
 
     python speech/say.py MODELS_FOLDER 0 4      # part 0 of 4; run the parts side by side
+
+To record a phrase again, delete its line from the scores file in MODELS_FOLDER.
 """
 import json
 import re
@@ -20,10 +22,11 @@ from transformers import Wav2Vec2ForCTC, Wav2Vec2Processor
 from TTS.utils.synthesizer import Synthesizer
 
 START = time.time()
-sys.path.insert(0, ".")
+sys.path[:0] = [".", "speech"]
+from number_check import margin  # noqa: E402
 from tbengine.speak import FOLDER, everything, name  # noqa: E402
 
-RATE, TAKES, GOOD, PITCH = 22050, 8, .1, 135
+RATE, TAKES, NUMBER_TAKES, GOOD, PITCH = 22050, 8, 40, .1, 135
 models, part, parts = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 torch.set_num_threads(1)
 voice = Synthesizer(tts_checkpoint=str(models / "openbible/model_last.pth"), tts_config_path=str(models / "openbible/config.json"),
@@ -57,17 +60,19 @@ def take(words, seed):
     hz = hz[(hz > 60) & (hz < 400)]
     hz = float(hz.median()) if len(hz) else 0.0
     miss = wrong(words, heard)
-    return miss + .3 * abs(hz - PITCH) / PITCH, miss, heard, wav
+    apart = margin(words, heard)                # a number must sound unlike every other number, so that comes first
+    return (0 if apart is None else -min(apart, 3)) + miss + .3 * abs(hz - PITCH) / PITCH, miss, heard, wav
 
 
 done = {w for f in models.glob("scores*.json") for w in json.loads(f.read_text())}       # so it can be stopped and started again
 scores = {}
 for words in [w for w in everything() if w not in done or not (FOLDER / name(w)).exists()][part::parts]:
     best = None
-    for seed in range(TAKES):
+    number = margin(words, "") is not None
+    for seed in range(NUMBER_TAKES if number else TAKES):
         t = take(words, seed)
         best = t if best is None or t[0] < best[0] else best
-        if best[0] < GOOD:
+        if best[0] < (GOOD - 3 if number else GOOD):
             break
     _, miss, heard, wav = best
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "f32le", "-ar", str(RATE), "-ac", "1", "-i", "-", "-af",
