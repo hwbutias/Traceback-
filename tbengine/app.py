@@ -53,12 +53,12 @@ STORIES = {
     "akosua": ("C0002", "pos", "shown_failed_but_settled", 350, "Akosua's card payment shows failed, but it settled", "Proof goes to the customer so nobody pays twice", dict(terminal="POS-Kumasi-4", balance=90000, switch="RC=91")),
     "kofi": ("C0003", "online", "hold", 1200, "Kofi's online payment is only on hold", "Money is not lost: watch it, do not refund", dict(balance=400000, switch="RC=09")),
     "esi": ("C0004", "transfer_bank", "clear_failure", 2500, "Esi's GHS 2,500 transfer is rejected", "Above the limit: an officer is refused, a supervisor may approve", dict(balance=310000, switch="RC=96")),
-    "kwame": ("C0005", "transfer_wallet", "clear_failure", 200, "Kwame's wallet message is in unknown wording", "AI reads it, one person confirms it, and a different person must approve", dict(balance=21000, switch="RC=91")),
+    "kwame": ("C0005", "transfer_wallet", "clear_failure", 200, "Kwame's wallet message is in unknown wording", "AI reads it, one person confirms it, and a different person must approve", dict(partner="G-Money", balance=21000, switch="RC=91")),
     "selorm": ("C0006", "atm_own", "clear_failure", 400, "Selorm's card works elsewhere six minutes later", "The scheduled refund is stopped at the last check", dict(terminal="GCB-ATM-Ho-1", balance=200000, switch="RC=00")),
     "efua": ("C0007", "atm_own", "silent_failure", 150, "Efua gets no cash, but every record says success", "Matching cannot see it. Open Efua's phone and report it", dict(terminal="GCB-ATM-Tamale-2", balance=17000)),
     "abena": ("C0008", "atm_other", "clear_failure", 250, "Abena's claim gets no reply from the other bank", "Move the clock on two working days: an officer is told who to call", dict(terminal="Bank B ATM Kumasi", partner="Bank B", balance=60000, switch="RC=00")),
     "kojo": ("C0009", "transfer_bank", "missing_proof", 400, "Kojo is charged twice for one transfer", "The second charge is spotted and sent to a person, never refunded automatically", dict(terminal="GCB app", partner="Bank A", payee="****4410", balance=160000, switch="RC=91")),
-    "adwoa": ("C0010", "transfer_wallet", "clear_failure", 180, "Adwoa's transfer fails on a new phone", "One warning, 15 of 100 points. The claim is not refused, but a person looks before any money moves", dict(terminal="GCB app", partner="Wallet operator 1", balance=52000, switch="RC=91", device="phone-new")),
+    "adwoa": ("C0010", "transfer_wallet", "clear_failure", 180, "Adwoa's transfer fails on a new phone", "One warning, 15 of 100 points. The claim is not refused, but a person looks before any money moves", dict(terminal="GCB app", partner="G-Money", balance=52000, switch="RC=91", device="phone-new")),
     "visitor": ("", "", "", 0, "Another bank's customers fail on GCB's side", "GCB holds the proof, so it sends it to their bank without being asked"),
 }
 

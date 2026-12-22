@@ -16,7 +16,7 @@ FIRST = "Akosua Yaw Ama Kofi Esi Kwame Abena Kojo Efua Kwesi Adwoa Kwabena Akua 
 LAST = "Mensah Owusu Boateng Asante Addo Agyeman Tetteh Quaye Darko Ansah Amoah Sarpong Gyasi Lartey Abdulai Yakubu Agbeko Dogbe Appiah Badu".split()
 TOWNS = "Accra Kumasi Tamale Takoradi Ho Sunyani Koforidua CapeCoast Wa Bolgatanga".split()
 OTHER_BANKS = ["Bank A", "Bank B", "Bank C", "Bank D"]
-WALLETS = ["Wallet operator 1", "Wallet operator 2", "Wallet operator 3"]
+WALLETS = ["G-Money", "Wallet operator 2", "Wallet operator 3"]
 ACQUIRERS = ["Acquirer X", "Acquirer Y"]
 MIX = {"atm_own": .24, "atm_other": .14, "transfer_bank": .18, "transfer_wallet": .18, "pos": .12, "ghqr": .08, "online": .06}
 

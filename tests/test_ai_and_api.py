@@ -428,3 +428,19 @@ def test_voice_threshold_is_a_bank_setting(monkeypatch):
     monkeypatch.setattr(web.twi, "hear", lambda wav, sure: (seen.append(sure), ("unsure", .5))[1])
     web.world.engine.rules.speech_confidence = .8; s = chat("C0001", "8820", "voice")
     r = c.post(f"/api/voice/{s['session']}", content=b"x").json(); assert seen == [.8] and r["tries"] == 2 and r["say"] == ""
+
+
+def test_the_complete_demo_journey():
+    """The steps in docs/demo-journey.md, in order."""
+    c.post("/api/reset"); cid = start_story("kwame")["case"]; get = lambda: c.get(f"/api/cases/{cid}").json()
+    k = get(); assert k["origin"] == "detected" and k["debit"]["partner"] == "G-Money" and k["messages"][0]["channel"] == "sms"
+    proof = next(e for e in k["evidence"] if e["source"] == "proof"); assert proof["read_by"] != "rules" and not proof["hard"]
+    assert act(k, "approve", "supervisor").status_code == 409                    # an AI reading alone releases nothing
+    assert act(k, "take").status_code == 200 and act(k, "confirm", evidence_id=proof["id"]).status_code == 200
+    step(30)
+    assert act(k, "approve").status_code == 409 and act(k, "approve", "supervisor").status_code == 200
+    assert act(k, "approve", "supervisor").status_code == 409                    # and never twice
+    k = get(); assert k["resolution"] == "reversed_staff" and [m["stage"] for m in k["messages"]] == ["checking", "refund_coming", "refunded"]
+    assert next(p for p in c.get("/api/customers").json() if p["id"] == "C0005")["payments"][0]["label"] == "Money returned"
+    assert {"case_opened", "case_taken", "evidence_confirmed", "reversal_posted", "customer_told"} <= {t["event"] for t in k["timeline"]}
+    assert c.get("/api/audit").json()["check"]["ok"]

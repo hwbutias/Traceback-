@@ -19,7 +19,7 @@ If records conflict or are missing, the case goes to a person.
 | GCB ATM | 5 min | ATM Operations | ATM journal |
 | Other bank's ATM | 10 min | Interbank Claims | The other bank, over gh-link |
 | Bank transfer | 10 min | Transfers Reconciliation | GhIPSS and the receiving bank |
-| Mobile money | 10 min | Mobile Money Desk | Wallet operator |
+| Mobile money | 10 min | Mobile Money Desk | G-Money or another wallet operator |
 | Card at shop, online | 15 min | Merchant Services | Acquirer |
 | GhQR | 10 min | Merchant Services | Acquirer |
 
