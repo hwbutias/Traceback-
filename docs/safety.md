@@ -28,9 +28,11 @@ If the bank's undo or a delivery record arrives after a refund, TraceBack raises
 
 The customer assistant uses fixed menus, keywords and approved templates, not a generative model. It asks for the last four digits of the account and stops after three wrong tries. A real service would need stronger identity checks.
 
-## Speech recognition gate (proposed, not yet tested)
+## Speech recognition gate
 
 Before Twi speech goes live: at least 90% of amounts, dates and yes/no answers understood correctly in tests with native speakers, including phone-quality audio. Below that, callers use the keypad. The assistant always repeats the amount and time back for confirmation.
+
+**First test:** our own recogniser passed for yes, no, balance, help and two fixed amounts, on recorded speech made to sound like a phone call. Dates, other amounts and real calls are untested, so the keypad stays. See [the speech test](../speech/README.md).
 
 ## Personal data
 
