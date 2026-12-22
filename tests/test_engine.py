@@ -512,3 +512,13 @@ def test_an_overdue_hold_reaches_a_person(w):
     d = w.debit(channel="online"); w.ev(d, "switch", "RC=09"); w.at(20); c = w.case(d)
     assert c.status == "monitoring" and not w.e.needs_person(c)
     w.at(60 * 24 * 4); assert c.escalated and w.e.needs_person(c)
+
+
+def test_late_work_goes_up_and_stays_up_once_the_supervisor_takes_it():
+    from types import SimpleNamespace as N
+    from tbengine.engine import Engine
+    e = Engine([]); case = lambda **k: N(**{**dict(alarm="", open=True, status="investigating", passed_to="", pickup_missed=False, escalated=False), **k})
+    assert e.desk(case()) == "officer" and e.desk(case(pickup_missed=True)) == e.desk(case(escalated=True)) == "supervisor"
+    assert e.desk(case(status="claim_sent", escalated=True)) == "officer"            # a late partner is the officer's call to make
+    assert e.desk(case(passed_to="officer", escalated=True)) == "officer" and e.desk(case(passed_to="supervisor")) == "supervisor"
+    assert e.desk(case(open=False)) == "" and e.desk(case(open=False, alarm="x")) == "supervisor"

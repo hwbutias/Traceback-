@@ -27,7 +27,7 @@ These are results on data we made, not bank performance.
 | Twi voice checked by a person | The spoken calls work, but a computer made the voice. It leaves out amounts and times with 50, 90 or 4 o'clock | Yes, before showing it as finished |
 | Tests with real people | Needs 10–15 customers and 5–8 bank staff | Yes, for the evidence we promised |
 | Twi checked by a fluent speaker | Needs a reviewer | Yes, before showing it as finished |
-| One login per staff member | The demo uses three shared role accounts | No. A real bank must have it |
+| One login per staff member | The demo uses four shared role accounts | No. A real bank must have it |
 | Open cases kept after a restart | The demo rebuilds itself at start-up | No. A real bank must have it |
 | Encrypted stored data, stronger customer identity checks | Outside a synthetic demo | No. A real bank must have them |
 

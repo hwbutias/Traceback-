@@ -14,7 +14,7 @@ from tbengine.codes import read_by_rules
 from tbengine.messages import T
 from tbengine.assistant import S
 
-PW = {u: f"test-password-{u}" for u in ("officer", "supervisor", "agent")}
+PW = {u: f"test-password-{u}" for u in ("officer", "supervisor", "agent", "manager")}
 web.staff = Staff({f"STAFF_{u.upper()}_PASSWORD": p for u, p in PW.items()})
 c = TestClient(web.app)
 as_ = {u: TestClient(web.app) for u in PW}
@@ -59,7 +59,7 @@ def test_languages_have_the_same_messages():
 
 def play(k):
     r = c.post(f"/api/stories/{k}").json()
-    return r["customer"], r["case"] and as_["agent"].get(f"/api/cases/{r['case']}").json()
+    return r["customer"], r["case"] and as_["manager"].get(f"/api/cases/{r['case']}").json()
 
 
 def step(m):
@@ -80,21 +80,21 @@ def test_all_demo_stories():
     assert kwame["status"] == "investigating" and kwame["basis"] == "evidence" and not any(e["hard"] for e in kwame["evidence"] if e["source"] == "proof")
     assert sel["status"] == "awaiting_approval" and "Card worked" in sel["flags"][0]
     step(60)
-    assert as_["agent"].get(f"/api/cases/{ama['id']}").json()["resolution"] == "reversed_auto"
-    assert act(esi, "approve").status_code == 409 and act(esi, "approve", "supervisor").status_code == 200
-    assert act(kwame, "approve", "supervisor").status_code == 409
+    assert as_["manager"].get(f"/api/cases/{ama['id']}").json()["resolution"] == "reversed_auto"
+    assert act(esi, "approve").status_code == 403 and act(esi, "approve", "supervisor").status_code == 200
+    assert act(kwame, "approve", "supervisor").status_code == 403
     ev = next(e for e in kwame["evidence"] if e["source"] == "proof")
-    assert act(kwame, "confirm", "agent", evidence_id=ev["id"]).status_code == 409
+    assert act(kwame, "confirm", "agent", evidence_id=ev["id"]).status_code == 403
     assert act(kwame, "confirm", evidence_id=ev["id"]).status_code == 200
     step(5)
-    k = as_["agent"].get(f"/api/cases/{kwame['id']}").json(); assert k["status"] == "awaiting_approval" and k["supplied_by"] == ["Operations officer"]
+    k = as_["manager"].get(f"/api/cases/{kwame['id']}").json(); assert k["status"] == "awaiting_approval" and k["supplied_by"] == ["Operations officer"]
     assert act(kwame, "approve").status_code == 409              # the officer who confirmed it cannot also approve it
     assert act(kwame, "approve", "supervisor").status_code == 200
     assert act(sel, "decline").status_code == 409 and act(sel, "decline", reason="count agrees").status_code == 200
     # Efua's silent failure is reported through the assistant
     s = chat(cust, "9934"); r = say(s, s["options"][0]); r = say(s, "1")
     assert "TB-" in r["text"]
-    assert as_["agent"].get("/api/audit").json()["check"]["ok"]
+    assert as_["manager"].get("/api/audit").json()["check"]["ok"]
 
 
 def chat(cust, last4, channel="whatsapp"):
@@ -143,8 +143,8 @@ def test_mode_needs_supervisor():
 
 def test_pages_load():
     for u in ("/", "/web/app.js", "/web/style.css", "/web/vendor/htm.umd.js", "/api/overview", "/api/customers", "/api/results", "/api/cases?view=all"):
-        assert as_["agent"].get(u).status_code == 200, u
-    assert as_["agent"].get("/api/cases?view=nope").status_code == 400
+        assert as_["manager"].get(u).status_code == 200, u
+    assert as_["manager"].get("/api/cases?view=nope").status_code == 400
 
 
 def test_gemini_pauses_after_a_failure():
@@ -161,8 +161,8 @@ def test_visitors_cannot_decide_or_forge_a_role():
     for a in ("approve", "decline", "confirm", "check"):
         assert c.post(f"/api/cases/{esi['id']}/{a}", json=forged).status_code == 401
         assert c.post(f"/api/cases/{esi['id']}/{a}", json=forged, headers={"cookie": "tb_staff=supervisor"}).status_code == 401
-    assert as_["officer"].post(f"/api/cases/{esi['id']}/approve", json=forged).status_code == 409
-    assert as_["agent"].post(f"/api/cases/{esi['id']}/approve", json=forged).status_code == 409
+    assert as_["officer"].post(f"/api/cases/{esi['id']}/approve", json=forged).status_code == 403
+    assert as_["agent"].post(f"/api/cases/{esi['id']}/approve", json=forged).status_code == 403
     assert act(esi, "approve", "supervisor").status_code == 200
     assert web.world.store.get_audit(money_only=True, limit=1)[0]["actor"] == "Operations supervisor (supervisor)"
 
@@ -252,7 +252,7 @@ def test_own_words_find_the_payment_and_open_a_report():
     n = len(web.world.store.all_reversals())
     r = say(s, "Yes"); assert "opened case" in r["text"]
     case = next(k for k in web.world.engine.cases.values() if k.debit.customer == "C0007")
-    d = as_["agent"].get(f"/api/cases/{case.id}").json()
+    d = as_["manager"].get(f"/api/cases/{case.id}").json()
     assert "no cash came out" in d["report"] and any(x["name"] == "Customer said" for x in d["brief"])
     assert len(web.world.store.all_reversals()) == n
 
@@ -269,25 +269,25 @@ def test_asking_for_a_person_reaches_staff():
     c.post("/api/reset"); cid = start_story("yaw")["case"]
     s = chat("C0001", "8820", "voice"); say(s, "obi")
     s = chat("C0001", "8820", "voice"); say(s, "obi")
-    calls = as_["agent"].get("/api/overview").json()["callbacks"]
+    calls = as_["manager"].get("/api/overview").json()["callbacks"]
     assert [(b["name"], b["case"], b["verified"]) for b in calls] == [("Yaw Boateng", cid, True)]
-    assert as_["agent"].get(f"/api/cases/{cid}").json()["callback"]["id"] == calls[0]["id"]
+    assert as_["manager"].get(f"/api/cases/{cid}").json()["callback"]["id"] == calls[0]["id"]
     url = f"/api/callbacks/{calls[0]['id']}/done"
     assert c.post(url, json={}).status_code == 401
     assert as_["agent"].post(url, json={}).status_code == 200 and as_["agent"].post(url, json={}).status_code == 409
-    assert as_["agent"].get("/api/overview").json()["callbacks"] == []
+    assert as_["manager"].get("/api/overview").json()["callbacks"] == []
 
 
 def test_failed_identity_check_is_marked_for_staff():
     c.post("/api/reset"); s = c.post("/api/chat", json={"customer": "C0000"}).json()
     for x in ("0000", "1111", "2222"):
         say(s, x)
-    assert as_["agent"].get("/api/overview").json()["callbacks"][0]["verified"] is False
+    assert as_["manager"].get("/api/overview").json()["callbacks"][0]["verified"] is False
 
 
 def test_shop_gets_proof_without_customer_details():
     c.post("/api/reset"); cid = start_story("akosua")["case"]
-    m = {x["channel"]: x["body"] for x in as_["agent"].get(f"/api/cases/{cid}").json()["messages"]}
+    m = {x["channel"]: x["body"] for x in as_["manager"].get(f"/api/cases/{cid}").json()["messages"]}
     assert "DID go through" in m["whatsapp"] and "DID go through" in m["merchant"]
     assert "Akosua" not in m["merchant"] and "3356" not in m["merchant"]
 
@@ -295,7 +295,7 @@ def test_shop_gets_proof_without_customer_details():
 def test_every_case_has_a_sourced_brief():
     c.post("/api/reset"); [start_story(k) for k in web.STORIES]
     for cid in list(web.world.engine.cases):
-        b = as_["agent"].get(f"/api/cases/{cid}").json()["brief"]
+        b = as_["manager"].get(f"/api/cases/{cid}").json()["brief"]
         assert {"What happened", "What proves it", "Next step", "Tell the customer"} <= {x["name"] for x in b}
         assert all(x["text"] and x["source"] and "None" not in x["text"] for x in b), b
 
@@ -305,11 +305,11 @@ def test_ai_summary_is_staff_only_masked_and_cannot_add_numbers():
     try:
         assert c.post(f"/api/cases/{cid}/summary", json={}).status_code == 401
         web.world.reader = gemini('{"summary":"The transfer of GHS 2,500 was rejected by the bank."}', seen)
-        assert "2,500" in as_["officer"].post(f"/api/cases/{cid}/summary", json={}).json()["text"]
+        assert "2,500" in as_["supervisor"].post(f"/api/cases/{cid}/summary", json={}).json()["text"]
         ref = web.world.engine.cases[cid].debit.ref
         assert not any(x in seen[0] for x in ("Esi", ref, cid))
         web.world.reader = gemini('{"summary":"The customer will be paid GHS 9,999 tomorrow morning."}')
-        assert as_["officer"].post(f"/api/cases/{cid}/summary", json={}).status_code == 503
+        assert as_["supervisor"].post(f"/api/cases/{cid}/summary", json={}).status_code == 503
     finally:
         web.world.reader = old
 
@@ -368,21 +368,21 @@ def test_late_partner_story_from_start_to_refund():
     c.post("/api/reset"); cid = start_story("abena")["case"]
     for _ in range(5):
         step(1440)
-        if as_["agent"].get(f"/api/cases/{cid}").json()["escalated"]:
+        if as_["manager"].get(f"/api/cases/{cid}").json()["escalated"]:
             break
-    d = as_["agent"].get(f"/api/cases/{cid}").json()
+    d = as_["manager"].get(f"/api/cases/{cid}").json()
     assert d["desk"] and "is late" in next(b["text"] for b in d["brief"] if b["name"] == "Next step")
-    assert cid in [x["id"] for x in as_["agent"].get("/api/cases?view=person").json()["cases"]]
+    assert cid in [x["id"] for x in as_["manager"].get("/api/cases?view=person").json()["cases"]]
     assert c.post(f"/api/cases/{cid}/chase", json={"reason": "x"}).status_code == 401
     assert act({"id": cid}, "chase", reason="Spoke to the dispute desk").status_code == 200
-    step(1440); step(1440); assert as_["agent"].get(f"/api/cases/{cid}").json()["resolution"].startswith("reversed") or as_["agent"].get(f"/api/cases/{cid}").json()["claim"] == "accepted"
+    step(1440); step(1440); assert as_["manager"].get(f"/api/cases/{cid}").json()["resolution"].startswith("reversed") or as_["manager"].get(f"/api/cases/{cid}").json()["claim"] == "accepted"
 
 
 def test_double_debit_and_other_bank_stories_and_report():
-    c.post("/api/reset"); d = as_["agent"].get(f"/api/cases/{start_story('kojo')['case']}").json()
+    c.post("/api/reset"); d = as_["manager"].get(f"/api/cases/{start_story('kojo')['case']}").json()
     assert "double debit" in d["cause"] and d["status"] == "investigating"
-    start_story("visitor"); assert [x["sent"] for x in as_["agent"].get("/api/overview").json()["shared"]] == [True, True]
-    r = as_["agent"].get("/api/report").json(); assert r["rows"][0]["failures"] >= r["rows"][-1]["failures"] and sum(x["failures"] for x in r["rows"]) == r["failures"]
+    start_story("visitor"); assert [x["sent"] for x in as_["manager"].get("/api/overview").json()["shared"]] == [True, True]
+    r = as_["manager"].get("/api/report").json(); assert r["rows"][0]["failures"] >= r["rows"][-1]["failures"] and sum(x["failures"] for x in r["rows"]) == r["failures"]
 
 
 def test_zero_reaches_a_person_on_keypad_channels_only():
@@ -400,30 +400,93 @@ def test_zero_reaches_a_person_on_keypad_channels_only():
 
 
 def test_new_phone_story_shows_points_and_goes_to_a_person():
-    c.post("/api/reset"); r = start_story("adwoa")["case"]; d = as_["agent"].get(f"/api/cases/{r}").json()
+    c.post("/api/reset"); r = start_story("adwoa")["case"]; d = as_["manager"].get(f"/api/cases/{r}").json()
     assert d["risk"] == 15 and d["risk_why"][0]["points"] == 15 and d["status"] == "awaiting_approval"
     step(60); assert act(d, "approve").status_code == 200        # valid claim, so an officer can still pay it
 
 
 def test_taking_cases_and_notes_through_the_api():
-    c.post("/api/reset"); cid = start_story("esi")["case"]; url = f"/api/cases/{cid}"
+    c.post("/api/reset"); cid = start_story("kwame")["case"]; url = f"/api/cases/{cid}"
     assert c.post(url + "/take", json={}).status_code == 401 and c.post(url + "/note", json={"text": "x"}).status_code == 401
-    assert as_["agent"].post(url + "/take", json={}).status_code == 409
+    assert as_["agent"].post(url + "/take", json={}).status_code == 403
     assert as_["officer"].post(url + "/take", json={}).status_code == 200
-    assert as_["agent"].post(url + "/note", json={"text": "Customer called twice"}).status_code == 200
-    d = as_["officer"].get(url).json(); assert d["assigned"] == "Operations officer" and d["notes"][0]["by"] == "Call-centre agent"
-    assert "called twice" in as_["officer"].get("/api/audit").text
+    assert as_["manager"].post(url + "/note", json={"text": "Customer called twice"}).status_code == 200
+    d = as_["officer"].get(url).json(); assert d["assigned"] == "Operations officer" and d["notes"][0]["by"] == "Operations manager"
+    assert "called twice" in as_["manager"].get("/api/audit").text
     for path in (url, "/api/audit", "/api/overview", "/api/cases?view=all"):        # visitors never see a staff note
         assert "called twice" not in c.get(path).text
-    assert [x["id"] for x in as_["officer"].get("/api/cases?view=mine").json()["cases"]] == [cid]
-    assert as_["agent"].get("/api/cases?view=mine").json()["cases"] == []
+
+
+# ---------- everyone sees only their own work ----------
+def ids(role, view="person"):
+    return {x["id"] for x in as_[role].get(f"/api/cases?view={view}").json()["cases"]}
+
+
+def test_each_role_sees_only_its_own_work():
+    c.post("/api/reset"); small, big = start_story("kwame")["case"], start_story("esi")["case"]        # GHS 200 and GHS 2,500
+    assert small in ids("officer") and big not in ids("officer") and big in ids("supervisor") and small not in ids("supervisor")
+    assert not ids("officer") & ids("supervisor") and ids("agent") == set() and ids("officer") | ids("supervisor") == ids("manager")
+    for role, cid in (("officer", big), ("supervisor", small), ("agent", small), ("agent", big)):
+        url = f"/api/cases/{cid}"
+        assert as_[role].get(url).status_code == 403
+        assert all(as_[role].post(f"{url}/{a}", json={"reason": "x", "text": "x", "to": "officer", "note": "x"}).status_code == 403 for a in ("approve", "decline", "take", "note", "summary", "pass"))
+        assert cid not in str(as_[role].get("/api/cases?view=all&q=" + cid).json()) and cid not in str(as_[role].get("/api/overview").json())
+    for path in ("/api/audit", "/api/report", "/api/team"):
+        assert c.get(path).status_code == 401 and [as_[r].get(path).status_code for r in ("agent", "officer", "supervisor", "manager")] == [403, 403, 403, 200]
+
+
+def test_finished_work_is_passed_to_the_next_person():
+    c.post("/api/reset"); cid = start_story("kwame")["case"]; url = f"/api/cases/{cid}"
+    assert as_["officer"].get(url).json()["pass_to"] == [{"role": "supervisor", "name": "Operations supervisor"}]
+    assert as_["officer"].post(url + "/pass", json={"to": "supervisor", "note": " "}).status_code == 409            # says what was done
+    assert as_["officer"].post(url + "/pass", json={"to": "supervisor", "note": "Wallet called. Please decide."}).status_code == 200
+    assert cid in ids("supervisor") and cid not in ids("officer") and cid in ids("officer", "done")
+    mine = as_["officer"].get(url).json(); assert not mine["yours"] and mine["with"] == "Operations supervisor"      # can look back, not act
+    assert act({"id": cid}, "take").status_code == 409
+    assert as_["supervisor"].post(url + "/pass", json={"to": "officer", "note": "Please confirm the wallet message."}).status_code == 200 and act({"id": cid}, "take").status_code == 200
+    proof = next(e for e in as_["officer"].get(url).json()["evidence"] if e["source"] == "proof")
+    assert act({"id": cid}, "confirm", evidence_id=proof["id"]).status_code == 200
+    assert as_["supervisor"].get(url).json()["assigned"] == ""
+    assert cid in ids("supervisor") and cid not in ids("officer")            # proof supplied, so the second person gets it by itself
+    assert as_["supervisor"].post(url + "/pass", json={"to": "officer", "note": "You do it"}).status_code == 409
+
+
+def test_a_large_refund_cannot_be_handed_down_even_by_the_manager():
+    c.post("/api/reset"); cid = start_story("esi")["case"]; url = f"/api/cases/{cid}"
+    for role in ("supervisor", "manager"):
+        assert as_[role].get(url).json()["pass_to"] == [] and as_[role].post(url + "/pass", json={"to": "officer", "note": "x"}).status_code == 409
+
+
+def test_the_manager_sees_who_has_not_done_their_part_but_cannot_decide():
+    c.post("/api/reset"); cid = start_story("kwame")["case"]; url = f"/api/cases/{cid}"
+    team = {t["role"]: t for t in as_["manager"].get("/api/team").json()}; assert list(team) == ["agent", "officer", "supervisor"]
+    assert all(t["todo"] == t["new"] + t["working"] + t["late"] for t in team.values()) and team["officer"]["todo"] == len(ids("officer"))
+    assert next(i for i in team["officer"]["items"] if i["case"] == cid)["state"] == "Not started"
+    act({"id": cid}, "take"); team = {t["role"]: t for t in as_["manager"].get("/api/team").json()}
+    assert next(i for i in team["officer"]["items"] if i["case"] == cid)["state"] == "Working on it" and team["officer"]["last"]
+    for a in ("approve", "decline", "confirm", "check", "take", "review", "chase"):
+        assert as_["manager"].post(f"{url}/{a}", json={"reason": "x", "outcome": "failed"}).status_code == 409, a
+    assert as_["manager"].post("/api/mode", json={"mode": "shadow"}).status_code == 409
+    assert as_["manager"].post(url + "/pass", json={"to": "supervisor", "note": "The officer is away today."}).status_code == 200 and cid in ids("supervisor")
+
+
+def test_the_agent_calls_and_tells_the_next_person():
+    c.post("/api/reset"); cid = start_story("kwame")["case"]; url = f"/api/cases/{cid}"; cust = web.world.engine.cases[cid].debit.customer
+    web.world.engine.ask_for_person(cust, "ussd", web.world.sim.now, cid)
+    assert ids("agent") == {cid} and as_["officer"].get("/api/overview").json()["callbacks"] == []
+    b = as_["agent"].get("/api/overview").json()["callbacks"][0]
+    assert as_["officer"].post(f"/api/callbacks/{b['id']}/done", json={}).status_code == 403
+    assert as_["agent"].post(url + "/approve", json={"reason": "x"}).status_code == 409
+    assert as_["agent"].post(f"/api/callbacks/{b['id']}/done", json={"note": "He needs it for school fees."}).status_code == 200
+    assert ids("agent") == set() and ids("agent", "done") == {cid}
+    assert as_["officer"].get(url).json()["notes"][-1]["text"] == "He needs it for school fees."
 
 
 def test_overview_scores_and_merchant_hotspots():
-    c.post("/api/reset"); o = as_["agent"].get("/api/overview").json()
+    c.post("/api/reset"); o = as_["manager"].get("/api/overview").json()
     assert o["scores"]["detection"] >= 90 and o["scores"]["hours"] <= o["scores"]["manual_hours"] / 2
     assert ("Merchant", "POS-Accra-1") in [(h["kind"], h["name"]) for h in o["hotspots"]]
-    assert as_["agent"].get("/api/report").json()["merchants"][0]["name"] == "POS-Accra-1"
+    assert as_["manager"].get("/api/report").json()["merchants"][0]["name"] == "POS-Accra-1"
 
 
 def test_voice_threshold_is_a_bank_setting(monkeypatch):
@@ -435,10 +498,10 @@ def test_voice_threshold_is_a_bank_setting(monkeypatch):
 
 def test_the_complete_demo_journey():
     """The steps in docs/demo-journey.md, in order."""
-    c.post("/api/reset"); cid = start_story("kwame")["case"]; get = lambda: as_["agent"].get(f"/api/cases/{cid}").json()
+    c.post("/api/reset"); cid = start_story("kwame")["case"]; get = lambda: as_["manager"].get(f"/api/cases/{cid}").json()
     k = get(); assert k["origin"] == "detected" and k["debit"]["partner"] == "G-Money" and k["messages"][0]["channel"] == "sms"
     proof = next(e for e in k["evidence"] if e["source"] == "proof"); assert proof["read_by"] != "rules" and not proof["hard"]
-    assert act(k, "approve", "supervisor").status_code == 409                    # an AI reading alone releases nothing
+    assert act(k, "approve").status_code == 409                                  # an AI reading alone releases nothing
     assert act(k, "take").status_code == 200 and act(k, "confirm", evidence_id=proof["id"]).status_code == 200
     step(30)
     assert act(k, "approve").status_code == 409 and act(k, "approve", "supervisor").status_code == 200
@@ -446,7 +509,7 @@ def test_the_complete_demo_journey():
     k = get(); assert k["resolution"] == "reversed_staff" and [m["stage"] for m in k["messages"]] == ["checking", "refund_coming", "refunded"]
     assert next(p for p in c.get("/api/customers").json() if p["id"] == "C0005")["payments"][0]["label"] == "Money returned"
     assert {"case_opened", "case_taken", "evidence_confirmed", "reversal_posted", "customer_told"} <= {t["event"] for t in k["timeline"]}
-    assert as_["agent"].get("/api/audit").json()["check"]["ok"]
+    assert as_["manager"].get("/api/audit").json()["check"]["ok"]
 
 
 # ---------- web safety ----------
@@ -499,8 +562,8 @@ def test_visitors_see_the_demo_but_not_customers_cases():
     c.post("/api/reset"); cid = start_story("esi")["case"]; name = web.world.engine.customers["C0004"].name
     s = chat("C0004", "5519"); assert say(s, "Talk to a person")["handoff"]
     for path in (f"/api/cases/{cid}", "/api/cases", "/api/audit", "/api/report"):
-        assert c.get(path).status_code == 401 and as_["agent"].get(path).status_code == 200
-    seen, staff_sees = c.get("/api/overview").json(), as_["agent"].get("/api/overview").json()
+        assert c.get(path).status_code == 401 and as_["manager"].get(path).status_code == 200
+    seen, staff_sees = c.get("/api/overview").json(), as_["manager"].get("/api/overview").json()
     assert seen["queue"] == seen["callbacks"] == [] and seen["cases"] == staff_sees["cases"] and seen["stories"]
     assert staff_sees["queue"] and staff_sees["callbacks"][0]["name"] == name
     assert c.get("/api/customers").status_code == c.get("/api/results").status_code == 200
@@ -513,7 +576,7 @@ def test_visitors_see_totals_but_no_bank_records():
     o = c.get("/api/overview").json(); assert o["cases"] > 0
     assert o["queue"] == o["callbacks"] == o["shared"] == o["hotspots"] == []
     assert c.get("/openapi.json").status_code == 404
-    seen = as_["agent"].get("/api/overview").json(); assert seen["queue"] and seen["shared"] and seen["hotspots"]
+    seen = as_["manager"].get("/api/overview").json(); assert seen["queue"] and seen["shared"] and seen["hotspots"]
 
 
 @pytest.mark.parametrize("lang", ["en", "tw"])
@@ -539,10 +602,10 @@ def test_an_alarm_is_reviewed_through_the_api():
     c.post("/api/reset"); cid = start_story("ama")["case"]; c.post("/api/clock", json={"minutes": 60}); k = web.world.engine.cases[cid]; now = web.world.sim.now
     from tbengine.models import Evidence
     web.world.engine.add_evidence(Evidence("LATE", "core", "AUTO-UNDO POSTED", k.debit.ref, k.debit.terminal, k.debit.amount, now, now)); c.post("/api/clock", json={"minutes": 5})
-    o = as_["agent"].get("/api/overview").json(); assert o["alarms"] == 1 and o["queue"][0]["id"] == cid
-    assert as_["officer"].post(f"/api/cases/{cid}/review", json={"reason": "seen"}).status_code == 409
+    o = as_["manager"].get("/api/overview").json(); assert o["alarms"] == 1 and o["queue"][0]["id"] == cid
+    assert as_["officer"].post(f"/api/cases/{cid}/review", json={"reason": "seen"}).status_code == 403
     assert as_["supervisor"].post(f"/api/cases/{cid}/review", json={"reason": "One credit only"}).status_code == 200
-    assert as_["agent"].get("/api/overview").json()["alarms"] == 0
+    assert as_["manager"].get("/api/overview").json()["alarms"] == 0
 
 
 def test_slow_gemini_cannot_hold_up_the_case_engine(monkeypatch):

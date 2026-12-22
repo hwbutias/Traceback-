@@ -55,6 +55,8 @@ When a payment fails but the customer is debited, GCB should find it first, tell
 | 24 | One complete recovery journey anyone can follow | A short script goes from failed debit to detection, evidence, approval, refund, customer message and audit log, and passes an automatic test | Live. See [the demo journey](demo-journey.md) |
 | 25 | Role-based access, as the approved proposal promises | Without a staff sign-in, no case, evidence, log, report or failing location is shown | Live |
 | 26 | A full USSD menu for this service on every network | All nine choices work in English and Twi and fit a 182-character screen. MTN, Telecel and AT open the same menu | Live, simulated |
+| 27 | Each role sees only its own work, and finished work passes to the next person | An officer cannot open a supervisor's case. A case handed on leaves one list and appears in the other, with a note | Live |
+| 28 | One person oversees all three roles | The manager sees what is not started, being worked on, late and done, and can move work, but cannot approve money | Live |
 
 ## Decisions
 

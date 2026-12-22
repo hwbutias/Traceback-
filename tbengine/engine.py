@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from . import messages
 from .codes import REASONS, WITH_OTHER_PARTY, clean_ref, read_by_rules
 from .config import BankRules, add_time
+from .auth import STAFF
 from .models import (DELIVERED, HOLD, REAL_FAILURE, UNDETERMINED, Case, Customer, Debit, Evidence, cedis)
 from .store import Store
 
@@ -453,6 +454,7 @@ class Engine:
             e.confirmed_by = staff
             self._note(c, now, f"{staff} ({role})", "evidence_confirmed", f"{e.reason}: {e.raw}", evidence=e.id)
             self._diagnose(c, self._split(c.debit.id), now)
+            self._hand_over(c)
         return c
 
     def record_check(self, case_id, outcome, note, staff, role, now):
@@ -479,6 +481,7 @@ class Engine:
             if outcome == "delivered" and c.origin == "customer_report":
                 c.origin = "reviewed_report"
             self._diagnose(c, self._split(d.id), now)
+            self._hand_over(c)
         return c
 
     def customer_report(self, debit_id, note, now) -> Case:
@@ -517,7 +520,57 @@ class Engine:
             raise NotAllowed(f"{c.assigned} has this case. A supervisor can move it.")
         with self.store.tx():
             self._note(c, now, f"{staff} ({role})", "case_taken", f"Moved from {c.assigned}." if c.assigned else "Took the case.")
+            if role == "supervisor":
+                c.passed_to = role              # it stays with the supervisor once the late mark is cleared
             c.assigned, c.pickup_by, c.pickup_missed = staff, None, False
+            self._save(c)
+        return c
+
+    def ran_late(self, c) -> bool:
+        """The officer did not act in time, so it went up to the supervisor."""
+        return c.pickup_missed or (c.escalated and c.status in ("awaiting_approval", "investigating"))
+
+    def desk(self, c) -> str:
+        """The one role whose turn it is. Fixed rules first, then what a person handed over."""
+        if c.alarm:
+            return "supervisor"
+        if not c.open:
+            return ""
+        if c.status == "awaiting_approval":
+            if c.debit.amount > self.rules.supervisor_above:
+                return "supervisor"
+            proof = self.second_person_needed(c)            # whoever supplied the proof may not approve
+            if len(proof) == 1 and proof <= {STAFF["officer"], STAFF["supervisor"]}:
+                return "supervisor" if STAFF["officer"] in proof else "officer"
+        return c.passed_to or ("supervisor" if self.ran_late(c) else "officer")
+
+    def _hand_over(self, c):
+        """When the rules move a case to another role, that person has not started it yet."""
+        if c.assigned in STAFF.values() and c.assigned != STAFF.get(self.desk(c)):
+            c.assigned = ""
+            self._save(c)
+
+    def can_pass(self, c, role) -> list[str]:
+        """Who this role may hand the case to right now."""
+        at = self.desk(c)
+        if not c.open or not self.needs_person(c) or role not in (at, "manager"):
+            return []
+        to = "officer" if at == "supervisor" else "supervisor"
+        was, c.passed_to = c.passed_to, to
+        ok = self.desk(c) == to                             # a large refund cannot be handed down, for example
+        c.passed_to = was
+        return [to] if ok else []
+
+    def pass_on(self, case_id, to, note, staff, role, now):
+        """Hands the case to the next role with a note. It moves no money and changes no evidence."""
+        c = self._need_open(case_id)
+        if to not in self.can_pass(c, role):
+            raise NotAllowed("This case cannot be passed there now.")
+        if not note.strip():
+            raise NotAllowed("Say what you did and what they should do next.")
+        with self.store.tx():
+            self._note(c, now, f"{staff} ({role})", "passed_on", f"To the {STAFF[to].lower()}: {note.strip()}")
+            c.passed_to, c.assigned, c.pickup_by, c.pickup_missed = to, "", None, False
             self._save(c)
         return c
 
@@ -661,14 +714,17 @@ class Engine:
             self.store.log(now, "Assistant", "person_asked", None, text="A customer asked to speak to a person.", customer=customer)
         return b
 
-    def called_back(self, bid, who, now):
+    def called_back(self, bid, who, now, note=""):
         b = next((b for b in self.callbacks if b["id"] == bid and not b["done_by"]), None)
         if not b:
             raise NotAllowed("That call is already done.")
         b["done_by"] = who
         if b["case"]:
-            self._note(self.cases[b["case"]], now, who, "called_back", "Staff called the customer.")
-            self._save(self.cases[b["case"]])
+            c, next_up = self.cases[b["case"]], STAFF.get(self.desk(self.cases[b["case"]]), "")
+            if note.strip():                    # what the customer said goes to whoever holds the case
+                c.notes.append({"at": now.isoformat(), "by": who, "text": note.strip()})
+            self._note(c, now, who, "called_back", "Staff called the customer." + (f" For the {next_up.lower()}:" if note.strip() and next_up else "") + (f" {note.strip()}" if note.strip() else ""))
+            self._save(c)
         else:
             self.store.log(now, who, "called_back", None, text="Staff called the customer.", customer=b["customer"])
 

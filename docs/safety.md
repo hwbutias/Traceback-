@@ -14,6 +14,17 @@ Every check must pass, and all are run again at the moment of payment. AI confid
 
 **Declining** a refund above GHS 2,000 also needs a supervisor.
 
+**Who sees what:** the server checks this on every request.
+
+| Role | Sees | Can do |
+|---|---|---|
+| Call-centre agent | Customers waiting for a call, and their case | Call, and tell the next person what was said |
+| Officer | Cases with the officer | Check, confirm proof, approve up to GHS 2,000, pass on |
+| Supervisor | Large refunds, late cases, alarms, second approvals, and what was passed up | Decide, pass back, change the mode |
+| Manager | Everything, with the team's progress, the audit log and the report | Move work and add notes. Never approve, decline or record evidence |
+
+Staff can look back at cases they worked on, but only the person whose turn it is can act. A large refund cannot be handed down to an officer, even by the manager.
+
 **Warning points:** card used at another terminal within 10 minutes, 40; three or more cases in 90 days, 20; a phone the customer has not used before, 15. Any warning sends the case to a person. GCB can choose to send only scores of 40 or more (`any_warning_needs_person`). A possible double debit or a customer report always goes to a person. Points never refuse a claim. We check for a new phone, not a new location.
 
 **High-priority cases** (60 or more) that need a person must be taken by a named person within an hour, or the case is marked and sent to the supervisor.

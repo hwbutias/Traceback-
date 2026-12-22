@@ -1,6 +1,6 @@
 """Staff sign-in. Passwords come from the server's settings, never from the code.
 
-STAFF_OFFICER_PASSWORD, STAFF_SUPERVISOR_PASSWORD, STAFF_AGENT_PASSWORD. An account with no
+STAFF_OFFICER_PASSWORD, STAFF_SUPERVISOR_PASSWORD, STAFF_AGENT_PASSWORD, STAFF_MANAGER_PASSWORD. An account with no
 password, or one shorter than 12 characters, is switched off, so a missing setting fails closed.
 """
 from __future__ import annotations
@@ -12,7 +12,8 @@ import secrets
 import time
 
 COOKIE = "tb_staff"
-STAFF = {"officer": "Operations officer", "supervisor": "Operations supervisor", "agent": "Call-centre agent"}
+STAFF = {"officer": "Operations officer", "supervisor": "Operations supervisor", "agent": "Call-centre agent",
+         "manager": "Operations manager"}
 MIN_LENGTH = 12
 SESSION_SECONDS = 8 * 3600
 TRIES, WINDOW = 8, 300

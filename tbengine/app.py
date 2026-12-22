@@ -190,6 +190,15 @@ class Note(BaseModel):
     text: str = Field(min_length=1, max_length=500)
 
 
+class Called(BaseModel):
+    note: str = Field("", max_length=500)
+
+
+class Pass(BaseModel):
+    to: Literal["officer", "supervisor"]
+    note: str = Field("", max_length=500)
+
+
 class Minutes(BaseModel):
     minutes: int = Field(ge=5, le=2880)
 
@@ -207,11 +216,50 @@ class Chat(BaseModel):
     answer: int = 0                # the voice message a customer picks up
 
 
+def worked_on(c, role):
+    return any(t["actor"].split(" (")[0] == STAFF[role] for t in c.timeline)
+
+
+def call_for(c):
+    return next((b for b in world.engine.callbacks if b["case"] == c.id and not b["done_by"]), None)
+
+
+def todo(c, role):
+    """Is this waiting for this role now? The manager oversees everybody's."""
+    e = world.engine
+    if role == "agent":
+        return bool(call_for(c))
+    return e.needs_person(c) and role in (e.desk(c), "manager")
+
+
+def can_see(c, role):
+    """Staff see the work that is with them, and what they have already worked on. Only the manager sees it all."""
+    return role == "manager" or bool(role) and (world.engine.desk(c) == role or todo(c, role) or worked_on(c, role))
+
+
+def visible(cid, role):
+    c = world.engine.cases.get(cid)
+    if not c:
+        raise HTTPException(404, "No such case")
+    if not can_see(c, role):
+        at = world.engine.desk(c)
+        raise HTTPException(403, f"This case is with the {STAFF[at].lower()}." if at else "This case is not part of your work.")
+    return c
+
+
+def only(*roles):
+    def check(role: str = Depends(signed_in)) -> str:
+        if role not in roles:
+            raise HTTPException(403, f"Only the {STAFF[roles[0]].lower()} can see this.")
+        return role
+    return check
+
+
 def brief(c):
     d = c.debit
     return {"id": c.id, "customer": world.engine.customers[d.customer].name, "channel": d.channel, "family": d.family, "amount": d.amount,
             "at": d.at, "type": c.type, "cause": c.cause, "confidence": c.confidence, "basis": c.basis, "status": c.status,
-            "action": c.action, "owner": c.owner, "deadline": c.deadline, "priority": c.priority, "band": world.engine.rules.band(c.priority), "urgent": c.urgent, "escalated": c.escalated,
+            "action": c.action, "with": STAFF.get(world.engine.desk(c), ""), "owner": c.owner, "deadline": c.deadline, "priority": c.priority, "band": world.engine.rules.band(c.priority), "urgent": c.urgent, "escalated": c.escalated,
             "assigned": c.assigned, "pickup_by": c.pickup_by, "pickup_missed": c.pickup_missed, "risk": c.risk, "needs_review": c.needs_review,
             "flags": c.flags, "alarm": c.alarm, "resolution": c.resolution, "resolved": c.resolved, "origin": c.origin, "opened": c.opened}
 
@@ -264,6 +312,37 @@ def live_scores(e, now):
             "hours": round(statistics.median(hours), 1) if hours else None, "manual_hours": saved.get("assumed_manual_hours")}
 
 
+def where(debit, role):
+    """The story's case if this role may open it, otherwise only who has it. Visitors get the link, which asks them to sign in."""
+    c = world.engine.cases.get(world.engine.case_of.get(debit, ""))
+    if not c:
+        return None, ""
+    return (c.id if not role or can_see(c, role) else None), STAFF.get(world.engine.desk(c), "Closed")
+
+
+@app.get("/api/team")
+def team(role: str = Depends(only("manager"))):
+    """Who has what, what has not been started and what is late."""
+    with world.lock:
+        e, now, out = world.engine, world.sim.now, []
+        for r in ("agent", "officer", "supervisor"):
+            if r == "agent":
+                items = [{"case": b["case"] or None, "customer": b["name"], "amount": None, "what": "Call the customer", "since": b["at"], "band": "",
+                          "state": "Late" if now - b["at"] > timedelta(hours=1) else "Not started"} for b in calls()]
+                done = sum(1 for b in e.callbacks if b["done_by"])
+            else:
+                mine = sorted((c for c in e.cases.values() if todo(c, r)), key=lambda c: (not c.alarm, not (e.ran_late(c) or c.escalated), -c.priority, c.opened))
+                items = [{"case": c.id, "customer": e.customers[c.debit.customer].name, "amount": c.debit.amount, "band": e.rules.band(c.priority), "since": c.opened,
+                          "what": "Review an alarm" if c.alarm else {"awaiting_approval": "Approve or decline", "investigating": "Check the records", "claim_sent": "Call the other bank"}.get(c.status, "Check the hold"),
+                          "state": "Late" if e.ran_late(c) or c.escalated else "Working on it" if c.assigned else "Not started"} for c in mine]
+                done = sum(1 for c in e.cases.values() if worked_on(c, r) and not todo(c, r))
+            acts = [t["at"] for c in e.cases.values() for t in c.timeline if t["actor"].split(" (")[0] == STAFF[r]]
+            out.append({"role": r, "name": STAFF[r], "todo": len(items), "new": sum(1 for i in items if i["state"] == "Not started"), "working": sum(1 for i in items if i["state"] == "Working on it"),
+                        "late": sum(1 for i in items if i["state"] == "Late"), "done": done, "last": max(acts, default=None), "items": items[:30],
+                        "sent_up": sum(1 for c in e.cases.values() if c.open and e.ran_late(c) and e.desk(c) == "supervisor") if r == "officer" else 0})
+        return out
+
+
 @app.get("/api/overview")
 def overview(role: str = Depends(viewer)):
     with world.lock:
@@ -284,6 +363,7 @@ def overview(role: str = Depends(viewer)):
                 row[e.cases[e.case_of[d.id]].type] += 1
         spots = {(s["kind"], s["name"]): s for days in (4, 1) for s in hotspots.find(e, now, days=days)}
         needs = [c for c in cs if e.needs_person(c)]
+        yours = [c for c in cs if role and todo(c, role)]
         high = [c for c in needs if e.rules.band(c.priority) == "high"]
         return {"now": now, "mode": e.rules.mode, "payments": len(e.debits), "cases": len(cs), "open": len(opened), "needs_person": len(needs),
                 "overdue": sum(1 for c in opened if c.escalated), "waiting_partner": sum(1 for c in opened if c.status == "claim_sent"),
@@ -293,11 +373,12 @@ def overview(role: str = Depends(viewer)):
                 "found_first": sum(1 for c in cs if c.origin == "detected"), "reported": sum(1 for c in cs if c.origin != "detected"),
                 "scores": live_scores(e, now), "high": len(high), "high_untaken": sum(1 for c in high if not c.assigned),
                 "high_late": sum(1 for c in high if c.pickup_missed),
-                "callbacks": calls() if role else [], "shared": e.shared[::-1][:6] if role else [],
-                "alarms": sum(1 for c in cs if c.alarm),
-                "flow": [flow[k] for k in sorted(flow)], "hotspots": list(spots.values()) if role else [],
-                "queue": [brief(c) for c in sorted(needs, key=lambda c: (not c.alarm, -c.priority, c.opened))[:5]] if role else [],
-                "stories": [{"key": k, "title": v[4], "look": v[5], "customer": v[0], "case": e.case_of.get(world.played.get(k, "")),
+                "callbacks": calls() if role in ("agent", "manager") else [], "shared": e.shared[::-1][:6] if role in ("officer", "manager") else [],
+                "yours": len(yours), "yours_new": sum(1 for c in yours if not c.assigned), "yours_late": sum(1 for c in yours if e.ran_late(c) or c.escalated),
+                "alarms": sum(1 for c in cs if c.alarm) if role in ("supervisor", "manager") else 0,
+                "flow": [flow[k] for k in sorted(flow)], "hotspots": list(spots.values()) if role and role != "agent" else [],
+                "queue": [brief(c) for c in sorted(yours, key=lambda c: (not c.alarm, -c.priority, c.opened))[:5]],
+                "stories": [{"key": k, "title": v[4], "look": v[5], "customer": v[0], "case": where(world.played.get(k, ""), role)[0], "with": where(world.played.get(k, ""), role)[1],
                              "played": k in world.played} for k, v in STORIES.items()],
                 "reader": "gemini" if world.reader.on else "local"}
 
@@ -306,13 +387,13 @@ def overview(role: str = Depends(viewer)):
 def cases(view: str = "person", q: str = "", role: str = Depends(signed_in)):
     with world.lock:
         e = world.engine
-        keep = {"person": e.needs_person, "auto": lambda c: c.status == "auto_pending",
-                "mine": lambda c: c.open and role and c.assigned == STAFF[role],
+        keep = {"person": lambda c: todo(c, role), "auto": lambda c: c.status == "auto_pending",
+                "done": lambda c: worked_on(c, role) and not todo(c, role),
                 "waiting": lambda c: c.status in ("claim_sent", "monitoring"), "closed": lambda c: not c.open, "all": lambda c: True}.get(view)
         if not keep:
             raise HTTPException(400, "Unknown view")
         q = q.strip().lower()
-        out = [c for c in e.cases.values() if (keep(c) if not q else q in c.id.lower() or q in e.customers[c.debit.customer].name.lower()
+        out = [c for c in e.cases.values() if can_see(c, role) and (keep(c) if not q else q in c.id.lower() or q in e.customers[c.debit.customer].name.lower()
                                                or q == e.customers[c.debit.customer].phone or q == c.debit.ref.lower())]
         out.sort(key=(lambda c: -c.resolved.timestamp()) if view == "closed" and not q else (lambda c: (not c.alarm, not c.open, -c.priority, c.opened)))
         return {"total": len(out), "cases": [brief(c) for c in out[:100]]}
@@ -322,15 +403,13 @@ def cases(view: str = "person", q: str = "", role: str = Depends(signed_in)):
 def case(cid: str, role: str = Depends(signed_in)):
     with world.lock:
         e = world.engine
-        c = e.cases.get(cid)
-        if not c:
-            raise HTTPException(404, "No such case")
+        c = visible(cid, role)
         cust = e.customers[c.debit.customer]
         checks = c.checks
         if c.status == "awaiting_approval":
             checks = e.money_checks(c, world.sim.now, automatic=False, role=role, who=STAFF.get(role, ""))
         blocked = [k["name"] + ": " + k["detail"] for k in c.checks if not k["ok"]] if c.status == "awaiting_approval" else []
-        return {**brief(c), "debit": vars(c.debit), "customer_info": {"name": cust.name, "phone": cust.phone, "account": "••••••" + cust.account[-4:],
+        return {**brief(c), "yours": e.desk(c) == role and (c.open or bool(c.alarm)), "pass_to": [{"role": r, "name": STAFF[r]} for r in e.can_pass(c, role)], "debit": vars(c.debit), "customer_info": {"name": cust.name, "phone": cust.phone, "account": "••••••" + cust.account[-4:],
                 "language": cust.language, "contact": cust.contact}, "refund_due": c.refund_due, "execute_at": c.execute_at, "claim": c.claim,
                 "brief": write_brief(c, e), "ai_brief": world.reader.on, "callback": next((b for b in calls() if b["case"] == cid), None),
                 "report": c.report, "checks": checks, "why_not_auto": blocked, "risk_why": c.risk_why, "risk_limit": e.rules.risk_review_from, "supervisor_above": e.rules.supervisor_above, "notes": c.notes, 
@@ -344,9 +423,7 @@ def case(cid: str, role: str = Depends(signed_in)):
 def summary(cid: str, role: str = Depends(signed_in)):
     """Gemini's short version of the brief. Staff only, so visitors cannot use up the key."""
     with world.lock:
-        c = world.engine.cases.get(cid)
-        if not c:
-            raise HTTPException(404, "No such case")
+        c = visible(cid, role)
         lines = write_brief(c, world.engine)
     text = shorten(c, world.engine, lines, world.reader if world.reader.on else None)
     if not text:
@@ -355,10 +432,10 @@ def summary(cid: str, role: str = Depends(signed_in)):
 
 
 @app.post("/api/callbacks/{bid}/done")
-def called(bid: int, role: str = Depends(signed_in)):
+def called(bid: int, n: Called = Called(), role: str = Depends(only("agent"))):
     with world.lock:
         try:
-            world.engine.called_back(bid, STAFF[role], world.sim.now)
+            world.engine.called_back(bid, STAFF[role], world.sim.now, n.note)
         except NotAllowed as err:
             raise HTTPException(409, str(err))
         return {"ok": True}
@@ -367,6 +444,7 @@ def called(bid: int, role: str = Depends(signed_in)):
 @app.post("/api/cases/{cid}/note")
 def note(cid: str, n: Note, role: str = Depends(signed_in)):
     with world.lock:
+        visible(cid, role)
         try:
             world.engine.add_note(cid, n.text, STAFF[role], role, world.sim.now)
         except NotAllowed as err:
@@ -374,10 +452,24 @@ def note(cid: str, n: Note, role: str = Depends(signed_in)):
         return {"ok": True}
 
 
+@app.post("/api/cases/{cid}/pass")
+def pass_on(cid: str, p: Pass, role: str = Depends(signed_in)):
+    with world.lock:
+        visible(cid, role)
+        try:
+            world.engine.pass_on(cid, p.to, p.note, STAFF[role], role, world.sim.now)
+        except NotAllowed as err:
+            raise HTTPException(409, str(err))
+        return {"ok": True, "to": STAFF[p.to]}
+
+
 @app.post("/api/cases/{cid}/{action}")
 def act(cid: str, action: Literal["approve", "decline", "confirm", "check", "chase", "take", "review"], a: Decision, role: str = Depends(signed_in)):
     with world.lock:
         e, now, name = world.engine, world.sim.now, STAFF[role]
+        at = e.desk(visible(cid, role))
+        if at and at != role:
+            raise HTTPException(409, f"This case is with the {STAFF[at].lower()} now.")
         try:
             if action == "approve":
                 e.approve(cid, name, role, now, a.reason)
@@ -407,10 +499,13 @@ def clock(m: Minutes):
 
 
 @app.post("/api/stories/{key}")
-def story(key: str):
+def story(key: str, role: str = Depends(viewer)):
     if key not in STORIES:
         raise HTTPException(404, "No such story")
-    return world.play(key)
+    out = world.play(key)
+    with world.lock:
+        c = world.engine.cases.get(out["case"] or "")
+        return {**out, "yours": bool(c and can_see(c, role)), "with": STAFF.get(world.engine.desk(c), "") if c else ""}
 
 
 @app.post("/api/mode")
@@ -445,7 +540,7 @@ def payments(cid):
 
 
 @app.get("/api/report")
-def report(role: str = Depends(signed_in)):
+def report(role: str = Depends(only("manager"))):
     """The last 30 days by ATM and partner: what to fix, and what to raise with each partner."""
     with world.lock:
         e, now = world.engine, world.sim.now
@@ -515,7 +610,7 @@ def chat(c: Chat):
 
 
 @app.get("/api/audit")
-def audit(money: bool = False, role: str = Depends(signed_in)):
+def audit(money: bool = False, role: str = Depends(only("manager"))):
     with world.lock:
         return {"check": world.store.verify(), "rows": world.store.get_audit(limit=80, money_only=money)}
 

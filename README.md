@@ -18,6 +18,7 @@ TraceBack finds payments where the customer was debited but nothing arrived. It 
 | **Customers** | Told first by SMS, WhatsApp or voice, in English or draft Twi. They can also report a problem in their own words |
 | **Customers who cannot read** | GCB rings them and TraceBack speaks, in Twi or English. They answer, press 1 and listen: 8 plays it again, 0 calls a person. Every menu choice is read aloud too |
 | **Dashboard** | Problems found, time to return money, failure hotspots, monthly report and savings calculator |
+| **Everyone's own work** | Agent, officer and supervisor each see only what is with them, and pass it on when done. A manager sees all three and what is late, but cannot approve money |
 | **Audit log** | Every step is chained to the one before, and the database refuses edits |
 
 **AI never moves money.** It reads unfamiliar wording and suggests. [Rules and people decide](docs/safety.md).
@@ -52,7 +53,7 @@ To see or decide cases, staff must sign in. Set the passwords before you start t
 
 | Option | Setting |
 |---|---|
-| Staff sign-in | `STAFF_OFFICER_PASSWORD`, `STAFF_SUPERVISOR_PASSWORD`, `STAFF_AGENT_PASSWORD`, each 12 characters or more. An account without one is switched off. |
+| Staff sign-in | `STAFF_OFFICER_PASSWORD`, `STAFF_SUPERVISOR_PASSWORD`, `STAFF_AGENT_PASSWORD`, `STAFF_MANAGER_PASSWORD`, each 12 characters or more. An account without one is switched off. |
 | PostgreSQL instead of in-memory SQLite | `DATABASE_URL=postgresql+psycopg://user@host/db`. **Use an empty database: TraceBack's tables are dropped at every start.** |
 | Different limits and deadlines | `BANK_RULES=rules.json`, with any field from `tbengine/config.py` |
 | Gemini reads unfamiliar log wording and customers' own words, and shortens case briefs | `GEMINI_API_KEY` and `GEMINI_MODEL`. List two models with a comma, and the second is used when the first is busy. Without them, local models and rules take over. Never commit the key. |
@@ -107,7 +108,7 @@ See [the audit report](docs/audit-report.md), [the requirements](docs/PRD.md), [
 
 - Staff sign-in uses three shared role accounts. A real bank needs one account per person and its own single sign-on. Visitors can play the stories, move the clock, reset the demo and open the invented customers' phones without signing in, so do not put real data here.
 - Open cases live in memory and the demo world is rebuilt at start-up, so a restart loses them.
-- The two-person rule compares sign-in accounts. With shared accounts it cannot tell two people using the same one apart. If the supervisor supplies the proof for a refund above GHS 2,000, a second supervisor is needed, and the demo has only one.
+- The two-person rule compares sign-in accounts. Work is assigned to a role, not to a named person, because each role has one shared account. With shared accounts it cannot tell two people using the same one apart. If the supervisor supplies the proof for a refund above GHS 2,000, a second supervisor is needed, and the demo has only one.
 - "Problems found" on Overview is measured against answers planted in the synthetic data. A real bank has no such answers.
 - The Twi has not been checked by native speakers, and neither has the Twi voice. A computer made it, so some words may sound wrong. It cannot say 50, 90 or 4 o'clock clearly, so it leaves out an amount or time that needs one; the screen still shows it. Each clip in `web/twi/` can be replaced with a real person's recording. [How we made it](speech/README.md#the-twi-voice).
 - WhatsApp, SMS, USSD and calls are simulated. Twi speech covers only a few commands (yes, no, help, how much is left), and has [not been tested on real calls](speech/README.md).

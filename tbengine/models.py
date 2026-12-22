@@ -108,6 +108,7 @@ class Case:
     risk_why: list = field(default_factory=list)
     needs_review: bool = False          # a person must look before any refund
     assigned: str = ""                  # who has taken the case
+    passed_to: str = ""                 # the role a person handed it to; the fixed rules in Engine.desk come first
     pickup_by: datetime | None = None   # a high-priority case must be taken by then
     pickup_missed: bool = False
     notes: list = field(default_factory=list)

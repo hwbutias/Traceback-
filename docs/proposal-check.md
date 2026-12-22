@@ -17,6 +17,7 @@ Checked on 22 December 2026 against the approved proposal. Everything runs on sy
 | Customers report a failure in their own words, English or Twi | Works. Gemini when on, word rules when off | Efua's story |
 | Speak English or Twi | TraceBack reads every call aloud in both languages. It understands whole English sentences, through the browser's speech service, but only a few Twi commands | Customer phones |
 | Short case brief for staff | Works. Built from the record, each line with its source; Gemini can shorten it | "Case brief" on a case |
+| Role-based access | Works. Each role sees only its own work, passes it on, and a manager oversees all three | My work and Team, signed in |
 | A person takes over with the case notes | Works | "Customers waiting for a call" |
 | Shadow, staff-approval and automatic modes | Works | Mode menu, supervisor only |
 | 90% detection, 85% correct case type, told within 1 hour, 50% faster, no refund on AI alone | Met on synthetic data. The manual time we compare with is our assumption | Results page |
