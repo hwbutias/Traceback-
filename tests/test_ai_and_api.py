@@ -323,3 +323,9 @@ def test_gemini_meaning_is_checked_and_falls_back():
 
 def test_app_channel_works():
     assert chat("C0004", "5519", "app")["end"] is False
+
+
+def test_assistant_does_not_say_a_completed_payment_failed():
+    c.post("/api/reset"); start_story("akosua")
+    s = chat("C0002", "3356"); assert "did not complete" not in s["text"] and "GHS 350" in s["text"]
+    assert "DID go through" in say(s, "Yes")["text"]

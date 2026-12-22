@@ -183,7 +183,7 @@ class Assistant:
                       key=lambda c: (not c.open, -c.debit.at.timestamp()))
         mine = [c for c in mine if c.open or now - c.resolved <= timedelta(days=2)]
         if mine:
-            return self._out(sid, "is_this", self._facts(s, mine[0].debit), choices=[("o_yes", ("yes", "case", mine[0].id)), ("o_no", ("no",))])
+            return self._out(sid, "this_one" if mine[0].type == DELIVERED else "is_this", self._facts(s, mine[0].debit), choices=[("o_yes", ("yes", "case", mine[0].id)), ("o_no", ("no",))])
         return self._recent(sid, s, now)
 
     def _recent(self, sid, s, now, key="pick"):
