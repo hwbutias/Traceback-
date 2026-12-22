@@ -14,10 +14,11 @@ pip install -r requirements.txt
 uvicorn tbengine.app:app
 ```
 
-Open http://localhost:8000. On **Overview**, play any of the eight failed payments, then move the clock forward to see what happens next.
+Open http://localhost:8000, or try the [live demo](https://traceback-demo.onrender.com). On **Overview**, play any of the eight failed payments, then move the clock forward to see what happens next.
 
 | Option | Setting |
 |---|---|
+| Staff sign-in | `STAFF_OFFICER_PASSWORD`, `STAFF_SUPERVISOR_PASSWORD`, `STAFF_AGENT_PASSWORD`, each 12 characters or more. An account without one is switched off. |
 | PostgreSQL instead of in-memory SQLite | `DATABASE_URL=postgresql+psycopg://user@host/db`. **Use an empty database: TraceBack's tables are dropped at every start.** |
 | Different limits and deadlines | `BANK_RULES=rules.json`, with any field from `tbengine/config.py` |
 | Gemini reads unfamiliar log wording | `GEMINI_API_KEY` and `GEMINI_MODEL`. Without them a small local model does it. Never commit the key. |
@@ -42,13 +43,14 @@ python -m tbengine.check_gemini         # live Gemini check, about a minute
 | Customer assistant | `assistant.py`, `messages.py` | WhatsApp, USSD and phone, English and draft Twi |
 | Records | `store.py` | Tamper-evident audit log; one refund per debit, enforced by the database |
 | Synthetic world | `generator.py`, `simulator.py` | Customers, payments, planted failures, simulated staff and partners |
+| Staff sign-in | `auth.py` | Sets who may decide a case |
 | Dashboard | `app.py`, `web/` | FastAPI and React, with no build step |
 
 See [failure types and ownership](docs/failure-types.md) and [safety and AI guardrails](docs/safety.md).
 
 ## Known limits
 
-- There is no login. The role is picked on screen, so do not put this on real data.
+- Staff sign-in uses three shared role accounts. A real bank needs one account per person and its own single sign-on. Visitors can read everything without signing in, so do not put real data here.
 - Open cases live in memory and the demo world is rebuilt at start-up.
 - The Twi has not been checked by native speakers.
 - WhatsApp, SMS, USSD and calls are simulated. Speech recognition is not connected.

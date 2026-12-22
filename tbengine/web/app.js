@@ -8,7 +8,7 @@ const STATUS = {auto_pending: 'Automatic refund scheduled', awaiting_approval: '
 const DONE = {reversed_auto: 'Refunded automatically', reversed_staff: 'Refunded by staff', returned_by_bank: 'Returned by bank undo', hold_released: 'Hold released', proof_sent: 'Proof sent', declined: 'Declined'};
 const state = c => c.status === 'resolved' ? DONE[c.resolution] : STATUS[c.status];
 const tone = c => c.status === 'resolved' ? (c.resolution === 'declined' ? 'plain' : 'ok') : c.status === 'awaiting_approval' || c.status === 'investigating' ? 'bad' : 'warn';
-const EVENT = {reversal_posted: 'Refund posted', customer_told: 'Customer told', case_opened: 'Case opened', case_closed: 'Case closed', diagnosed: 'Diagnosed', routed: 'Routed', claim_sent: 'Claim sent', evidence_confirmed: 'Evidence confirmed', evidence_recorded: 'Evidence recorded', approval_refused: 'Approval refused', auto_stopped: 'Automatic refund stopped', escalated: 'Escalated', alarm: 'Alarm', mode_changed: 'Mode changed', verification_failed: 'Verification failed', handed_to_person: 'Handed to a person'};
+const EVENT = {reversal_posted: 'Refund posted', customer_told: 'Customer told', case_opened: 'Case opened', case_closed: 'Case closed', diagnosed: 'Diagnosed', routed: 'Routed', claim_sent: 'Claim sent', evidence_confirmed: 'Evidence confirmed', evidence_recorded: 'Evidence recorded', approval_refused: 'Approval refused', auto_stopped: 'Automatic refund stopped', escalated: 'Escalated', alarm: 'Alarm', mode_changed: 'Mode changed', signed_in: 'Signed in', signed_out: 'Signed out', sign_in_failed: 'Sign-in failed', verification_failed: 'Verification failed', handed_to_person: 'Handed to a person'};
 
 async function api(path, body) {
   const r = await fetch('/api' + path, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
@@ -54,12 +54,12 @@ function Overview({o, open, play, busy, phone}) {
           ${!o.queue.length && html`<p className="muted">No one is waiting for a decision.</p>`}</section></div></div></${React.Fragment}>`;
 }
 
-function Detail({id, me, tick, changed, tell, phone}) {
+function Detail({id, me, tick, changed, tell, signIn}) {
   const [c, set] = useState(null), [note, setNote] = useState(''), [busy, setBusy] = useState(false);
-  const load = useCallback(() => api(`/cases/${id}?role=${me.role}`).then(set).catch(e => tell(e.message, 1)), [id, me.role, tick]);
+  const load = useCallback(() => api(`/cases/${id}`).then(set).catch(e => tell(e.message, 1)), [id, me.role, tick]);
   useEffect(() => { load(); }, [load]); useEffect(() => setNote(''), [id]);
   if (!c || c.id !== id) return html`<div className="card muted">Loading case…</div>`;
-  const act = async (a, extra = {}) => { setBusy(true); try { await api(`/cases/${id}/${a}`, {staff: me.name, role: me.role, reason: note, ...extra}); tell('Saved to the audit log.'); setNote(''); } catch (e) { tell(e.message, 1); } setBusy(false); changed(); };
+  const act = async (a, extra = {}) => { setBusy(true); try { await api(`/cases/${id}/${a}`, {reason: note, ...extra}); tell('Saved to the audit log.'); setNote(''); } catch (e) { tell(e.message, 1); } setBusy(false); changed(); };
   const soft = c.evidence.filter(e => !e.hard && e.reason !== 'UNKNOWN' && e.source === 'proof');
   const person = c.status === 'awaiting_approval' || c.status === 'investigating';
   return html`<div className="stack"><section className="card verdict"><div className="row"><${Pill} t=${c.type}>${TYPE[c.type]}</${Pill}><${Pill} t=${tone(c)}>${state(c)}</${Pill}>${c.escalated && html`<${Pill} t="bad">Past deadline</${Pill}>`}<span className="muted sm">${c.id}</span></div>
@@ -68,7 +68,8 @@ function Detail({id, me, tick, changed, tell, phone}) {
       ${c.flags.map(f => html`<div className="note warn" key=${f}>${f}</div>`)}
       ${c.status === 'auto_pending' && html`<div className="note ok">All checks passed. ${money(c.refund_due)} will be returned at ${when(c.execute_at)}, unless the bank's own undo arrives first.</div>`}
       <dl className="facts">${[['Channel', CHANNEL[c.channel]], ['Where', c.debit.terminal], ['Time', when(c.at)], ['Reference', c.debit.ref], ['Owner', c.owner], ['Deadline', c.deadline && c.status !== 'resolved' ? when(c.deadline) : 'None'], ['Account', c.customer_info.account], ['Priority', c.priority + ' of 100']].map(([k, v]) => html`<div key=${k}><dt>${k}</dt><dd>${v}</dd></div>`)}</dl></section>
-    ${person && html`<section className="card act"><h2>${c.status === 'awaiting_approval' ? `Return ${money(c.refund_due)}?` : 'What do the source records show?'}</h2>
+    ${person && me.role !== 'officer' && me.role !== 'supervisor' && html`<section className="card act"><h2>This case needs a staff decision</h2><p className="muted" style=${{margin: '4px 0 12px'}}>${me.role ? 'Call-centre agents can see every case but cannot decide it.' : 'Anyone can look. Only signed-in staff can decide.'}</p>${!me.role && html`<button className="btn main" onClick=${signIn}>Sign in as staff</button>`}</section>`}
+    ${person && (me.role === 'officer' || me.role === 'supervisor') && html`<section className="card act"><h2>${c.status === 'awaiting_approval' ? `Return ${money(c.refund_due)}?` : 'What do the source records show?'}</h2>
       ${c.status === 'awaiting_approval' && c.why_not_auto.length > 0 && html`<p className="muted sm">Not automatic because: ${c.why_not_auto.join('; ')}</p>`}
       ${soft.map(e => html`<div className="note warn" key=${e.id} style=${{marginTop: 10}}><div>${e.read_by === 'rules' ? 'This message lost its reference and was matched by place, amount and time.' : `AI read this message as “${e.reason.replaceAll('_', ' ').toLowerCase()}”, ${Math.round(e.read_confidence * 100)}% confident.`}</div><code>${e.raw}</code><div style=${{marginTop: 8}}><button className="btn small" disabled=${busy} onClick=${() => act('confirm', {evidence_id: e.id})}>Confirm this is right</button></div></div>`)}
       <label className="sm" htmlFor="note" style=${{display: 'block', marginTop: 10}}>${c.status === 'awaiting_approval' ? 'Note (required to decline)' : 'What you checked (required)'}</label>
@@ -83,14 +84,14 @@ function Detail({id, me, tick, changed, tell, phone}) {
     <section className="card"><h2>History</h2><ol className="time">${c.timeline.map((t, i) => html`<li key=${i}><time>${when(t.at)}</time><div><b>${EVENT[t.event] || t.event}</b> · ${t.text}<div className="sm muted">${t.actor}</div></div></li>`)}</ol></section></div>`;
 }
 
-function Cases({sel, setSel, me, tick, changed, tell}) {
+function Cases({sel, setSel, me, tick, changed, tell, signIn}) {
   const [view, setView] = useState(sel ? 'all' : 'person'), [q, setQ] = useState(''), [d, set] = useState({cases: [], total: 0});
   useEffect(() => { let live = true; api(`/cases?view=${view}&q=${encodeURIComponent(q)}`).then(r => { if (live) { set(r); if (!sel && r.cases[0]) setSel(r.cases[0].id); } }).catch(e => tell(e.message, 1)); return () => { live = false; }; }, [view, q, tick]);
   return html`<div className="work"><section className="card list" aria-label="Case list"><div className="tabs">${[['person', 'Needs a person'], ['auto', 'Automatic'], ['waiting', 'Waiting'], ['closed', 'Closed'], ['all', 'All']].map(([k, l]) => html`<button key=${k} aria-pressed=${view === k} onClick=${() => setView(k)}>${l}</button>`)}</div>
     <input className="find" aria-label="Find a case" placeholder="Name, phone, case or bank reference" value=${q} onChange=${e => setQ(e.target.value)}/>
     <div className="items">${d.cases.map(c => html`<button className="item" key=${c.id} aria-current=${c.id === sel} onClick=${() => setSel(c.id)}><span className="row between"><b>${c.customer}</b><span>${money(c.amount)}</span></span><span className="row between sm"><span className="muted">${CHANNEL[c.channel]} · ${when(c.at)}</span><span className="score" title="Priority">${c.priority}</span></span><span className="row" style=${{marginTop: 4}}><${Pill} t=${c.type}>${TYPE[c.type]}</${Pill}>${c.escalated && c.status !== 'resolved' && html`<${Pill} t="bad">Late</${Pill}>`}</span></button>`)}
       ${!d.cases.length && html`<p className="muted" style=${{padding: 16}}>No cases here.</p>`}${d.total > 100 && html`<p className="sm muted" style=${{padding: 16}}>Showing 100 of ${d.total}. Search to narrow.</p>`}</div></section>
-    ${sel ? html`<${Detail} id=${sel} me=${me} tick=${tick} changed=${changed} tell=${tell}/>` : html`<div className="card muted">Choose a case.</div>`}</div>`;
+    ${sel ? html`<${Detail} id=${sel} me=${me} tick=${tick} changed=${changed} tell=${tell} signIn=${signIn}/>` : html`<div className="card muted">Choose a case.</div>`}</div>`;
 }
 
 function Phones({start, tick, changed, tell}) {
@@ -145,9 +146,21 @@ function Results({tell}) {
     <section className="card"><h2>What it gets wrong</h2><ul className="plain"><li>It missed ${Object.values(r.missed_by_scenario).reduce((a, b) => a + b, 0)} problems where every record said success. Only the customer can report those.</li><li>${r.false_alarm_pct}% of healthy payments opened a case, almost all because of unfamiliar wording.</li><li>With no proof at all, the AI suggests the right case type ${r.classifier_no_proof_pct}% of the time.</li><li>The evidence reader got ${r.reader_unseen_wording} unseen phrases right. We wrote those phrases, so real logs will be harder.</li></ul></section></${React.Fragment}>`;
 }
 
+function SignIn({close, done}) {
+  const box = useRef(), [user, setUser] = useState('officer'), [password, setPassword] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  useEffect(() => { box.current.showModal(); }, []);
+  const go = async e => { e.preventDefault(); setBusy(true); setErr(''); try { done(await api('/signin', {user, password})); } catch (x) { setErr(x.message); setPassword(''); setBusy(false); } };
+  return html`<dialog ref=${box} className="door" aria-labelledby="door-t" onClose=${close}><form onSubmit=${go}><h1 id="door-t">Staff sign in</h1>
+    <label>Account<select name="username" value=${user} onChange=${e => setUser(e.target.value)}><option value="officer">Operations officer</option><option value="supervisor">Operations supervisor</option><option value="agent">Call-centre agent</option></select></label>
+    <label>Password<input type="password" autoComplete="current-password" required value=${password} onChange=${e => setPassword(e.target.value)}/></label>
+    ${err && html`<p className="note" role="alert">${err}</p>`}
+    <div className="row"><button className="btn main" disabled=${busy}>${busy ? 'Checking…' : 'Sign in'}</button><button type="button" className="btn" onClick=${() => box.current.close()}>Cancel</button></div></form></dialog>`;
+}
+
 function App() {
-  const [page, setPage] = useState('overview'), [o, setO] = useState(null), [tick, setTick] = useState(0), [sel, setSel] = useState(null), [cust, setCust] = useState(null), [toast, setToast] = useState(null), [busy, setBusy] = useState(false), [role, setRole] = useState('officer');
-  const me = {role, name: {officer: 'Operations officer', supervisor: 'Operations supervisor', agent: 'Call-centre agent'}[role]};
+  const [page, setPage] = useState('overview'), [o, setO] = useState(null), [tick, setTick] = useState(0), [sel, setSel] = useState(null), [cust, setCust] = useState(null), [toast, setToast] = useState(null), [busy, setBusy] = useState(false), [me, setMe] = useState({role: '', name: ''}), [door, setDoor] = useState(false);
+  useEffect(() => { api('/me').then(setMe).catch(() => {}); }, [tick]);
+  const signIn = () => setDoor(true);
   const tell = useCallback((t, bad) => setToast({t, bad, k: Date.now()}), []);
   useEffect(() => { if (!toast) return; const x = setTimeout(() => setToast(null), toast.bad ? 7000 : 3000); return () => clearTimeout(x); }, [toast]);
   const changed = () => setTick(t => t + 1);
@@ -159,10 +172,11 @@ function App() {
   const jump = m => run(() => api('/clock', {minutes: m}));
   return html`<${React.Fragment}><header className="top"><div className="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M23 22a9 9 0 1 0-14-10M8 6v7h7" fill="none" stroke="#f2b632" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"/></svg>TraceBack</div>
       <nav className="nav" aria-label="Main">${[['overview', 'Overview'], ['cases', 'Cases'], ['phones', 'Customer phones'], ['audit', 'Audit log'], ['results', 'Results']].map(([k, l]) => html`<button key=${k} aria-current=${page === k ? 'page' : undefined} onClick=${() => { if (k === 'cases') setSel(null); go(k); }}>${l}</button>`)}</nav>
-      <label className="who"><span>Acting as</span><select value=${role} onChange=${e => setRole(e.target.value)}><option value="officer">Officer</option><option value="supervisor">Supervisor</option><option value="agent">Call-centre agent</option></select></label></header>
+      <div className="who">${me.role ? html`<${React.Fragment}><b>${me.name}</b><button className="btn small" onClick=${() => run(async () => { await api('/signout', {}); tell('Signed out.'); })}>Sign out</button></${React.Fragment}>` : html`<button className="btn small" onClick=${signIn}>Staff sign in</button>`}</div></header>
     ${o && html`<div className="clock"><span>Simulated time <b>${when(o.now)}</b></span><span className="row">${[[30, '+30 min'], [120, '+2 h'], [1440, '+1 day']].map(([m, l]) => html`<button key=${m} className="btn small" disabled=${busy} onClick=${() => jump(m)}>${l}</button>`)}<button className="btn small" disabled=${busy} onClick=${() => run(async () => { await api('/reset', {}); setSel(null); go('overview'); })}>Reset demo</button></span>
-      <label>Mode <select value=${o.mode} disabled=${busy} onChange=${e => { const v = e.target.value; run(() => api('/mode', {mode: v, role, staff: me.name})); }}><option value="shadow">Shadow: recommend only</option><option value="staff_approval">Staff approve every refund</option><option value="auto">Automatic within limits</option></select></label><span className="syn">Synthetic data. Refunds are simulated.</span></div>`}
-    <main>${!o ? html`<div className="card muted">Starting TraceBack…</div>` : page === 'overview' ? html`<${Overview} o=${o} open=${open} play=${play} busy=${busy} phone=${phone}/>` : page === 'cases' ? html`<${Cases} key=${'c' + (sel ? 1 : 0)} sel=${sel} setSel=${setSel} me=${me} tick=${tick} changed=${changed} tell=${tell}/>` : page === 'phones' ? html`<${Phones} start=${cust} tick=${tick} changed=${changed} tell=${tell}/>` : page === 'audit' ? html`<${Audit} tick=${tick} tell=${tell}/>` : html`<${Results} tell=${tell}/>`}</main>
+      <label>Mode <select value=${o.mode} disabled=${busy || me.role !== 'supervisor'} title=${me.role === 'supervisor' ? '' : 'Only a supervisor can change this'} onChange=${e => { const v = e.target.value; run(() => api('/mode', {mode: v})); }}><option value="shadow">Shadow: recommend only</option><option value="staff_approval">Staff approve every refund</option><option value="auto">Automatic within limits</option></select></label><span className="syn">Synthetic data. Refunds are simulated.</span></div>`}
+    <main>${!o ? html`<div className="card muted">Starting TraceBack…</div>` : page === 'overview' ? html`<${Overview} o=${o} open=${open} play=${play} busy=${busy} phone=${phone}/>` : page === 'cases' ? html`<${Cases} key=${'c' + (sel ? 1 : 0)} sel=${sel} setSel=${setSel} me=${me} tick=${tick} changed=${changed} tell=${tell} signIn=${signIn}/>` : page === 'phones' ? html`<${Phones} start=${cust} tick=${tick} changed=${changed} tell=${tell}/>` : page === 'audit' ? html`<${Audit} tick=${tick} tell=${tell}/>` : html`<${Results} tell=${tell}/>`}</main>
+    ${door && html`<${SignIn} close=${() => setDoor(false)} done=${m => { setMe(m); setDoor(false); tell('Signed in as ' + m.name + '.'); changed(); }}/>`}
     ${toast && html`<div role="status" className=${'toast note ' + (toast.bad ? '' : 'ok')}>${toast.t}</div>`}</${React.Fragment}>`;
 }
 ReactDOM.createRoot(document.getElementById('root')).render(html`<${App}/>`);

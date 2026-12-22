@@ -10,6 +10,8 @@ Every check must pass, and all are run again at the moment of payment. AI confid
 
 **Staff refunds also need:** an officer, or a supervisor above GHS 2,000.
 
+The role comes from the staff sign-in on the server. Nothing the browser sends can change it, and every decision is logged under the signed-in account. Eight wrong passwords from one place in five minutes blocks further tries from there.
+
 "Hard evidence" is a known message format matched on the exact reference, or anything a named person has confirmed. An AI reading or a guessed match never counts until someone confirms it.
 
 If the bank's undo or a delivery record arrives after a refund, TraceBack raises an alarm. It does not take money back.
@@ -32,4 +34,4 @@ Before Twi speech goes live: at least 90% of amounts, dates and yes/no answers u
 
 ## Personal data
 
-The repository holds no real data and `.gitignore` blocks data files. Synthetic phone numbers use the placeholder prefix 099. Real data would fall under the Data Protection Act, 2012 (Act 843), and needs login, access control and encryption that this prototype does not have.
+The repository holds no real data and `.gitignore` blocks data files. Synthetic phone numbers use the placeholder prefix 099. Real data would fall under the Data Protection Act, 2012 (Act 843), and needs individual staff accounts, restricted viewing and encryption that this prototype does not have.

@@ -320,7 +320,7 @@ class Engine:
         check("Amount is valid", 0 < c.refund_due <= d.amount, f"GHS {cedis(c.refund_due)} of {cedis(d.amount)}")
         if not automatic:
             check("Approver has authority", role == "supervisor" or (role == "officer" and d.amount <= r.supervisor_above),
-                  f"Above GHS {cedis(r.supervisor_above)} needs a supervisor")
+                  f"Above GHS {cedis(r.supervisor_above)} needs a supervisor" if role else "Nobody is signed in")
             return out
         mine = [(a, m) for i, (a, m, auto) in self.refunded.items()
                 if auto and self.debits[i].customer == d.customer and a.date() == now.date()]

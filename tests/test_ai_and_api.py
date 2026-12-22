@@ -5,12 +5,18 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tbengine import app as web
+from tbengine.auth import Staff, TooMany
 from tbengine.ai import GeminiReader, LocalReader, mask
 from tbengine.codes import read_by_rules
 from tbengine.messages import T
 from tbengine.assistant import S
 
+PW = {u: f"test-password-{u}" for u in ("officer", "supervisor", "agent")}
+web.staff = Staff({f"STAFF_{u.upper()}_PASSWORD": p for u, p in PW.items()})
 c = TestClient(web.app)
+as_ = {u: TestClient(web.app) for u in PW}
+for _u, _c in as_.items():
+    assert _c.post("/api/signin", json={"user": _u, "password": PW[_u]}).status_code == 200
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -58,7 +64,7 @@ def step(m):
 
 
 def act(case, action, role="officer", **k):
-    return c.post(f"/api/cases/{case['id']}/{action}", json={"staff": "T", "role": role, **k})
+    return as_[role].post(f"/api/cases/{case['id']}/{action}", json=k)
 
 
 def test_all_demo_stories():
@@ -125,7 +131,9 @@ def test_ussd_screens_fit_and_use_plain_letters():
 
 
 def test_mode_needs_supervisor():
-    assert c.post("/api/mode", json={"mode": "shadow"}).status_code == 409
+    assert c.post("/api/mode", json={"mode": "shadow"}).status_code == 401
+    assert as_["officer"].post("/api/mode", json={"mode": "shadow"}).status_code == 409
+    assert as_["supervisor"].post("/api/mode", json={"mode": "auto"}).status_code == 200
 
 
 def test_pages_load():
@@ -140,3 +148,46 @@ def test_gemini_pauses_after_a_failure():
     for i in range(3):
         assert r.read("proof", f"wallet barred, value not loaded {i}")[2] == "model"
     assert len(seen) == 1
+
+
+def test_visitors_cannot_decide_or_forge_a_role():
+    web.world.reset(); _, esi = play("esi"); step(60)
+    forged = {"staff": "Boss", "role": "supervisor"}
+    for a in ("approve", "decline", "confirm", "check"):
+        assert c.post(f"/api/cases/{esi['id']}/{a}", json=forged).status_code == 401
+        assert c.post(f"/api/cases/{esi['id']}/{a}", json=forged, headers={"cookie": "tb_staff=supervisor"}).status_code == 401
+    assert as_["officer"].post(f"/api/cases/{esi['id']}/approve", json=forged).status_code == 409
+    assert as_["agent"].post(f"/api/cases/{esi['id']}/approve", json=forged).status_code == 409
+    assert act(esi, "approve", "supervisor").status_code == 200
+    assert web.world.store.get_audit(money_only=True, limit=1)[0]["actor"] == "Operations supervisor (supervisor)"
+
+
+def test_sign_out_and_cookie_settings():
+    x = TestClient(web.app, base_url="https://testserver")
+    r = x.post("/api/signin", json={"user": "officer", "password": PW["officer"]})
+    k = r.headers["set-cookie"].lower()
+    assert "httponly" in k and "samesite=strict" in k and "secure" in k
+    old = x.cookies["tb_staff"]
+    assert x.get("/api/me").json()["role"] == "officer"
+    x.post("/api/signout"); assert x.get("/api/me").json()["role"] == ""
+    assert x.get("/api/me", headers={"cookie": "tb_staff=" + old}).json()["role"] == ""
+
+
+def test_passwords_never_reach_the_audit_log():
+    TestClient(web.app).post("/api/signin", json={"user": "officer", "password": "wrong-secret-value"})
+    log = json.dumps(web.world.store.get_audit(limit=10**6))
+    assert "wrong-secret-value" not in log and "sign_in_failed" in log and PW["officer"] not in log
+
+
+def test_accounts_fail_closed_expire_and_slow_down_guessing():
+    t = [0.0]
+    s = Staff({"STAFF_OFFICER_PASSWORD": "short", "STAFF_SUPERVISOR_PASSWORD": "a-long-password"}, lambda: t[0])
+    assert s.sign_in("officer", "short", "a") is None and s.sign_in("agent", "", "a") is None and s.sign_in("nobody", "", "a") is None
+    k = s.sign_in("supervisor", "a-long-password", "a"); assert s.who(k) == "supervisor"
+    for _ in range(8):
+        assert s.sign_in("supervisor", "guess", "b") is None
+    with pytest.raises(TooMany):
+        s.sign_in("supervisor", "a-long-password", "b")
+    assert s.sign_in("supervisor", "a-long-password", "c")      # someone else is not locked out
+    t[0] = 301; assert s.sign_in("supervisor", "a-long-password", "b")
+    t[0] = 8 * 3600 + 1; assert s.who(k) is None and s.who(None) is None

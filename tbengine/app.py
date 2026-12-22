@@ -1,6 +1,7 @@
 """Web API and staff dashboard. Run: uvicorn tbengine.app:app
 
-DEMO ONLY: the role is chosen on screen, not proven by a login.
+Anyone may look around and play the demo, because all data is synthetic. Deciding a case or
+changing the mode needs a staff sign-in, and the role always comes from the server-side session.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -21,6 +22,7 @@ from pydantic import BaseModel, Field
 from . import hotspots
 from .ai import CaseClassifier, GeminiReader, LocalReader
 from .assistant import Assistant
+from .auth import COOKIE, SESSION_SECONDS, STAFF, Staff, TooMany
 from .config import BankRules
 from .engine import Engine, NotAllowed
 from .generator import Factory, make_customers, make_payments
@@ -99,12 +101,27 @@ class World:
 
 
 world = World()
+staff = Staff()
 app = FastAPI(title="TraceBack")
 
 
-class Actor(BaseModel):
-    staff: str = Field("Demo user", max_length=40)
-    role: Literal["officer", "supervisor", "agent"] = "officer"
+def viewer(request: Request) -> str:
+    """The signed-in role, or an empty string for a visitor."""
+    return staff.who(request.cookies.get(COOKIE)) or ""
+
+
+def signed_in(role: str = Depends(viewer)) -> str:
+    if not role:
+        raise HTTPException(401, "Please sign in as staff first.")
+    return role
+
+
+class SignIn(BaseModel):
+    user: str = Field(max_length=40)
+    password: str = Field(max_length=200)
+
+
+class Decision(BaseModel):
     reason: str = Field("", max_length=300)
     evidence_id: str = ""
     outcome: Literal["", "failed", "delivered"] = ""
@@ -116,8 +133,6 @@ class Minutes(BaseModel):
 
 class Mode(BaseModel):
     mode: Literal["shadow", "staff_approval", "auto"]
-    staff: str = Field("Demo user", max_length=40)
-    role: Literal["officer", "supervisor", "agent"] = "officer"
 
 
 class Chat(BaseModel):
@@ -133,6 +148,39 @@ def brief(c):
             "at": d.at, "type": c.type, "cause": c.cause, "confidence": c.confidence, "basis": c.basis, "status": c.status,
             "action": c.action, "owner": c.owner, "deadline": c.deadline, "priority": c.priority, "escalated": c.escalated,
             "flags": c.flags, "resolution": c.resolution, "resolved": c.resolved, "origin": c.origin, "opened": c.opened}
+
+
+@app.get("/api/me")
+def me(role: str = Depends(viewer)):
+    return {"role": role, "name": STAFF.get(role, "")}
+
+
+@app.post("/api/signin")
+def signin(s: SignIn, request: Request, response: Response):
+    # On Render, Cloudflare sets this header itself, so a visitor cannot forge it there.
+    source = request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "unknown")
+    with world.lock:
+        try:
+            token = staff.sign_in(s.user, s.password, source)
+        except TooMany:
+            raise HTTPException(429, "Too many wrong tries. Please wait five minutes.")
+        name = STAFF.get(s.user, "Unknown account")
+        world.store.log(world.sim.now, name, "signed_in" if token else "sign_in_failed", None)
+    if not token:
+        raise HTTPException(401, "That account and password do not match.")
+    https = "https" in (request.url.scheme, request.headers.get("x-forwarded-proto", "").split(",")[0])
+    response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True, samesite="strict", secure=https)
+    return {"role": s.user, "name": name}
+
+
+@app.post("/api/signout")
+def signout(request: Request, response: Response, role: str = Depends(viewer)):
+    staff.sign_out(request.cookies.get(COOKIE))
+    response.delete_cookie(COOKIE)
+    if role:
+        with world.lock:
+            world.store.log(world.sim.now, STAFF[role], "signed_out", None)
+    return {"ok": True}
 
 
 @app.get("/api/overview")
@@ -184,7 +232,7 @@ def cases(view: str = "person", q: str = ""):
 
 
 @app.get("/api/cases/{cid}")
-def case(cid: str, role: str = "officer"):
+def case(cid: str, role: str = Depends(viewer)):
     with world.lock:
         e = world.engine
         c = e.cases.get(cid)
@@ -203,18 +251,18 @@ def case(cid: str, role: str = "officer"):
 
 
 @app.post("/api/cases/{cid}/{action}")
-def act(cid: str, action: Literal["approve", "decline", "confirm", "check"], a: Actor):
+def act(cid: str, action: Literal["approve", "decline", "confirm", "check"], a: Decision, role: str = Depends(signed_in)):
     with world.lock:
-        e, now = world.engine, world.sim.now
+        e, now, name = world.engine, world.sim.now, STAFF[role]
         try:
             if action == "approve":
-                e.approve(cid, a.staff, a.role, now, a.reason)
+                e.approve(cid, name, role, now, a.reason)
             elif action == "decline":
-                e.reject(cid, a.staff, a.role, now, a.reason)
+                e.reject(cid, name, role, now, a.reason)
             elif action == "confirm":
-                e.confirm_reading(cid, a.evidence_id, a.staff, a.role, now)
+                e.confirm_reading(cid, a.evidence_id, name, role, now)
             else:
-                e.record_check(cid, a.outcome, a.reason, a.staff, a.role, now)
+                e.record_check(cid, a.outcome, a.reason, name, role, now)
         except NotAllowed as err:
             raise HTTPException(409, str(err))
         return {"ok": True}
@@ -235,11 +283,11 @@ def story(key: str):
 
 
 @app.post("/api/mode")
-def mode(m: Mode):
-    if m.role != "supervisor":
+def mode(m: Mode, role: str = Depends(signed_in)):
+    if role != "supervisor":
         raise HTTPException(409, "Only a supervisor can change the operating mode.")
     with world.lock:
-        world.store.log(world.sim.now, f"{m.staff} ({m.role})", "mode_changed", None, before=world.engine.rules.mode, after=m.mode)
+        world.store.log(world.sim.now, STAFF[role], "mode_changed", None, before=world.engine.rules.mode, after=m.mode)
         world.engine.rules.mode = m.mode
         return {"mode": m.mode}
 
