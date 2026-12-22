@@ -2,7 +2,7 @@
 
 Version 1, 22 December 2026. This is the one list both build projects follow.
 
-**Sources, strongest first:** the approved challenge proposal, the full proposal document, then the Final MVP Priority Brief. Where they disagree, the earlier source wins unless this page says otherwise.
+**Sources, strongest first:** the approved challenge proposal, the full proposal document, then the Final MVP Priority Brief and the team's written build instructions. Where they disagree, the earlier source wins unless this page says otherwise.
 
 ## Purpose
 
@@ -51,10 +51,13 @@ When a payment fails but the customer is debited, GCB should find it first, tell
 | 20 | Resolve cases at least 50% faster than by hand | Median time against the baseline. The baseline is our assumption | Live on synthetic data |
 | 21 | Shadow, staff-approval and automatic modes | Shadow mode cannot post a refund | Live |
 | 22 | Anyone can run it from a fresh copy | The README commands work as written | Being fixed: `pytest` alone fails |
+| 23 | Name GCB's own entry points and wallet: *422#, WhatsApp, the toll-free line and G-Money | Shown on the simulated phones and transfers, clearly marked as simulated | To do after the merge |
+| 24 | One complete recovery journey anyone can follow | A short script goes from failed debit to detection, evidence, approval, refund, customer message and audit log, and passes on the demo site | To do after the merge |
 
 ## Decisions
 
 - **Which warnings need a person.** Decided for now: any single warning does. The full document and the brief say 40 points. The points are shown, and the limit is a bank setting, so GCB can choose 40 later.
+- **Small automatic refunds stay.** The approved proposal and the brief both allow them. They need a fixed rule, system evidence and an amount under the bank's limit. Everything else needs a person.
 - **Double debits and customer reports** always go to a person, whatever the points.
 
 ## Still needs people
@@ -69,4 +72,5 @@ When a payment fails but the customer is debited, GCB should find it first, tell
 2. The second project finishes the "Being built" rows and pushes to its own branch.
 3. Before a merge: all tests pass, the evaluation is run again, and the main screens are checked at phone size.
 4. A merge resets the demo, so none happens while someone is testing.
-5. After a merge, the testing sheet, Twi review sheet and this page are updated together.
+5. The first project then does rows 23 and 24.
+6. After a merge, the testing sheet, Twi review sheet and this page are updated together.
