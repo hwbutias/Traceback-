@@ -1,7 +1,7 @@
 """Web API and staff dashboard. Run: uvicorn tbengine.app:app
 
-Anyone may look around and play the demo, because all data is synthetic. Deciding a case or
-changing the mode needs a staff sign-in, and the role always comes from the server-side session.
+Visitors may play the stories, move the clock, use the customer phones and see headline figures. Cases,
+the audit log and the report need a staff sign-in, and the role always comes from the server-side session.
 """
 from __future__ import annotations
 
@@ -263,7 +263,7 @@ def live_scores(e, now):
 
 
 @app.get("/api/overview")
-def overview():
+def overview(role: str = Depends(viewer)):
     with world.lock:
         e, now = world.engine, world.sim.now
         cs = list(e.cases.values())
@@ -291,17 +291,17 @@ def overview():
                 "found_first": sum(1 for c in cs if c.origin == "detected"), "reported": sum(1 for c in cs if c.origin != "detected"),
                 "scores": live_scores(e, now), "high": len(high), "high_untaken": sum(1 for c in high if not c.assigned),
                 "high_late": sum(1 for c in high if c.pickup_missed),
-                "callbacks": calls(), "shared": e.shared[::-1][:6],
+                "callbacks": calls() if role else [], "shared": e.shared[::-1][:6],
                 "alarms": sum(1 for c in cs if any("refund" in f for f in c.flags)),
                 "flow": [flow[k] for k in sorted(flow)], "hotspots": list(spots.values()),
-                "queue": [brief(c) for c in sorted(needs, key=lambda c: (-c.priority, c.opened))[:5]],
+                "queue": [brief(c) for c in sorted(needs, key=lambda c: (-c.priority, c.opened))[:5]] if role else [],
                 "stories": [{"key": k, "title": v[4], "look": v[5], "customer": v[0], "case": e.case_of.get(world.played.get(k, "")),
                              "played": k in world.played} for k, v in STORIES.items()],
                 "reader": "gemini" if world.reader.on else "local"}
 
 
 @app.get("/api/cases")
-def cases(view: str = "person", q: str = "", role: str = Depends(viewer)):
+def cases(view: str = "person", q: str = "", role: str = Depends(signed_in)):
     with world.lock:
         e = world.engine
         keep = {"person": e.needs_person, "auto": lambda c: c.status == "auto_pending",
@@ -317,7 +317,7 @@ def cases(view: str = "person", q: str = "", role: str = Depends(viewer)):
 
 
 @app.get("/api/cases/{cid}")
-def case(cid: str, role: str = Depends(viewer)):
+def case(cid: str, role: str = Depends(signed_in)):
     with world.lock:
         e = world.engine
         c = e.cases.get(cid)
@@ -441,7 +441,7 @@ def payments(cid):
 
 
 @app.get("/api/report")
-def report():
+def report(role: str = Depends(signed_in)):
     """The last 30 days by ATM and partner: what to fix, and what to raise with each partner."""
     with world.lock:
         e, now = world.engine, world.sim.now
@@ -511,7 +511,7 @@ def chat(c: Chat):
 
 
 @app.get("/api/audit")
-def audit(money: bool = False):
+def audit(money: bool = False, role: str = Depends(signed_in)):
     with world.lock:
         return {"check": world.store.verify(), "rows": world.store.get_audit(limit=80, money_only=money)}
 

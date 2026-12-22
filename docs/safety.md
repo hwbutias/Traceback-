@@ -16,7 +16,7 @@ Every check must pass, and all are run again at the moment of payment. AI confid
 
 **High-priority cases** (60 or more) that need a person must be taken by a named person within an hour, or the case is marked and sent to the supervisor.
 
-The role comes from the staff sign-in on the server. Nothing the browser sends can change it, and every decision is logged under the signed-in account. Eight wrong passwords from one place in five minutes blocks further tries from there.
+Cases, the audit log and the report can be seen only after a staff sign-in. A call-centre agent can view them and add notes, but cannot decide a case. The role comes from the staff sign-in on the server. Nothing the browser sends can change it, and every decision is logged under the signed-in account. Eight wrong passwords from one place in five minutes blocks further tries from there.
 
 "Hard evidence" is a known message format matched on the exact reference, or anything a named person has confirmed (which then needs the two-person rule). An AI reading or a guessed match never counts until someone confirms it.
 

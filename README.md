@@ -47,7 +47,7 @@ uvicorn tbengine.app:app
 
 Open http://localhost:8000, or use the live demo. On **Overview**, play any of the twelve stories, then move the clock forward to see what happens next.
 
-To decide cases, staff must sign in. Set the passwords before you start the server. All settings are optional and listed in [`.env.example`](.env.example).
+To see or decide cases, staff must sign in. Set the passwords before you start the server. All settings are optional and listed in [`.env.example`](.env.example).
 
 | Option | Setting |
 |---|---|
@@ -71,6 +71,7 @@ GitHub runs all the tests on every push, with a real PostgreSQL, and checks that
 
 - **Passwords** come from the server's settings, never the code, and are kept in memory only as slow, salted hashes (scrypt). Eight wrong tries in five minutes blocks that visitor.
 - **Sessions** use a random token in an `HttpOnly`, `SameSite=Strict` cookie, `Secure` over HTTPS. They end after 8 hours or at sign-out.
+- **Cases, the audit log and the report** need a staff sign-in. Visitors see only the demo controls, invented customers' phones and headline figures.
 - **Roles** are checked on the server for every decision. Nothing the browser sends can change them.
 - **Other websites** cannot act for signed-in staff, show TraceBack inside their page, or run scripts in it.
 - **HTTPS** is forced on the live site.
@@ -102,7 +103,7 @@ See [the requirements](docs/PRD.md), [a five-minute demo journey](docs/demo-jour
 
 ## Known limits
 
-- Staff sign-in uses three shared role accounts. A real bank needs one account per person and its own single sign-on. Visitors can read everything without signing in, so do not put real data here.
+- Staff sign-in uses three shared role accounts. A real bank needs one account per person and its own single sign-on. Visitors can play the stories, move the clock, reset the demo and open the invented customers' phones without signing in, so do not put real data here.
 - Open cases live in memory and the demo world is rebuilt at start-up, so a restart loses them.
 - The two-person rule compares sign-in accounts. With shared accounts it cannot tell two people using the same one apart. If the supervisor supplies the proof for a refund above GHS 2,000, a second supervisor is needed, and the demo has only one.
 - "Problems found" on Overview is measured against answers planted in the synthetic data. A real bank has no such answers.
