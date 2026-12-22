@@ -10,7 +10,9 @@ Every check must pass, and all are run again at the moment of payment. AI confid
 
 **Staff refunds also need:** an officer, or a supervisor above GHS 2,000.
 
-**Two-person rule:** when the refund rests on what a staff member recorded, confirmed or overruled, a different person must approve it, whatever the amount. An accepted claim from the other institution also counts as independent proof.
+**Two-person rule:** when the refund rests on what a staff member recorded, confirmed or overruled, a different person must approve it, whatever the amount. An accepted claim from the other institution also counts as independent proof. Proof that one person has confirmed cannot be confirmed again under another name.
+
+**Declining** a refund above GHS 2,000 also needs a supervisor.
 
 **Warning points:** card used at another terminal within 10 minutes, 40; three or more cases in 90 days, 20; a phone the customer has not used before, 15. Any warning sends the case to a person. GCB can choose to send only scores of 40 or more (`any_warning_needs_person`). A possible double debit or a customer report always goes to a person. Points never refuse a claim. We check for a new phone, not a new location.
 
@@ -20,7 +22,7 @@ Cases, the audit log, the report, the call list, failing ATMs and shops, and pro
 
 "Hard evidence" is a known message format matched on the exact reference, or anything a named person has confirmed (which then needs the two-person rule). An AI reading or a guessed match never counts until someone confirms it.
 
-If the bank's undo or a delivery record arrives after a refund, TraceBack raises an alarm. It does not take money back.
+If the bank's undo or a delivery record arrives after a refund, TraceBack raises an alarm. It does not take money back. The case returns to the top of the staff list until a supervisor writes down what was done.
 
 ## What the AI may do
 
@@ -44,7 +46,7 @@ Before Twi speech goes live: at least 90% of amounts, dates and yes/no answers u
 
 **In the app:** voice works only after the account check, never acts until the customer confirms what was heard, and leads to the same assistant as typing, which cannot move money. Recordings are read in memory and not stored. See [the speech test](../speech/README.md).
 
-**When GCB rings the customer:** whoever answers hears what the SMS would say: the kind of payment, the amount and the time. It does not ask for account digits, because that would shut out people who cannot read. It never says an account number, a balance or a PIN, and it cannot take an instruction: 8 plays it again and 0 calls a person. GCB must decide whether this is acceptable on shared phones. Calling in still needs the last 4 digits.
+**When GCB rings the customer:** the call first says only that it is GCB, and asks them to press 1 if it is their own phone. Then it says what the SMS would say: the kind of payment, the amount and the time. Pressing 1 does not prove who they are. We do not ask for account digits, because that would shut out people who cannot read. It never says an account number, a balance or a PIN, and it cannot move money: 8 plays it again and 0 calls a person. GCB must decide whether this is acceptable on shared phones. Calling in still needs the last 4 digits.
 
 ## Personal data
 

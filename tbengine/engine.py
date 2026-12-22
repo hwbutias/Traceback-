@@ -430,6 +430,8 @@ class Engine:
         c = self._need_open(case_id)
         if role not in ("officer", "supervisor"):
             raise NotAllowed("Your role cannot close cases.")
+        if c.debit.amount > self.rules.supervisor_above and role != "supervisor":
+            raise NotAllowed(f"Above GHS {cedis(self.rules.supervisor_above)}, only a supervisor can decline.")
         if not reason.strip():
             raise NotAllowed("A reason is required to decline a refund.")
         with self.store.tx():
@@ -445,6 +447,8 @@ class Engine:
         e = next((x for x in self.evidence[c.debit.id] if x.id == evidence_id), None)
         if e is None or e.reason == "UNKNOWN":
             raise NotAllowed("There is no reading to confirm.")
+        if e.hard:                  # otherwise a second name would replace the first and undo the two-person rule
+            raise NotAllowed(f"{e.confirmed_by} already confirmed this. Record your own check instead." if e.confirmed_by else "This is already hard evidence.")
         with self.store.tx():
             e.confirmed_by = staff
             self._note(c, now, f"{staff} ({role})", "evidence_confirmed", f"{e.reason}: {e.raw}", evidence=e.id)
@@ -555,6 +559,7 @@ class Engine:
         flag = "Delivery confirmed after refund"
         if flag not in c.flags:
             c.flags.append(flag)
+            c.alarm = flag
             self._note(c, now, SYSTEM, "alarm", "A record now says this payment was delivered, after it was refunded. "
                                                 "A supervisor must review.")
             self._save(c)
@@ -563,6 +568,7 @@ class Engine:
         flag = "Bank undo arrived after our refund"
         if c and flag not in c.flags:
             c.flags.append(flag)
+            c.alarm = flag
             self._note(c, now, SYSTEM, "alarm", "Possible double refund. A supervisor must review.")
             self._save(c)
 
@@ -586,7 +592,22 @@ class Engine:
 
     # ---------- other banks ----------
     def needs_person(self, c) -> bool:
-        return c.status in ("awaiting_approval", "investigating") or (c.status == "claim_sent" and c.escalated)
+        return bool(c.alarm) or c.status in ("awaiting_approval", "investigating") or (c.status in ("claim_sent", "monitoring") and c.escalated)
+
+    def review_alarm(self, case_id, note, staff, role, now):
+        """A supervisor records what was done about a refund that a later record contradicts. Moves no money."""
+        c = self.cases.get(case_id)
+        if c is None or not c.alarm:
+            raise NotAllowed("There is no alarm to review.")
+        if role != "supervisor":
+            raise NotAllowed("Only a supervisor can review an alarm.")
+        if not note.strip():
+            raise NotAllowed("Say what you found and what was done.")
+        with self.store.tx():
+            self._note(c, now, f"{staff} ({role})", "alarm_reviewed", f"{c.alarm}: {note.strip()}")
+            c.alarm = ""
+            self._save(c)
+        return c
 
     def log_partner_call(self, case_id, note, staff, role, now):
         """The officer rang the other bank about a late claim. Gives it one more working day."""

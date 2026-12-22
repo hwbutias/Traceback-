@@ -18,6 +18,9 @@ HUNDREDS = ["", "ɔha", "ahanu", "ahasa", "ahanan", "ahanum", "ahansia", "ahanso
 HOURS = ["nnɔn dumienu", "dɔnko", "nnɔn mmienu", "nnɔn mmiɛnsa", "nnɔn nnan", "nnɔn nnum", "nnɔn nsia", "nnɔn nson", "nnɔn nwɔtwe", "nnɔn nkron", "nnɔn du", "nnɔn dubaako"]
 # The voice has no c, j, q, x or z (so zero is "siro"), and English names need spelling the way they sound.
 SOUNDS = [("traceback", "tresi bak"), ("gcb", "gyii sii bii"), ("atm", "ee tii ɛm"), ("ghs", "sidi"), ("fees", "fiis"), ("english", "inglis"), ("bank", "baanki")]
+# 50, 90 and 4 o'clock could be mistaken for other numbers in this voice, so an amount or time that needs one is
+# left out of the speech. It stays on screen. Take a word off this list once a person has recorded it.
+UNSURE = {"aduonum", "aduɔkron", "nnɔn nnan"}
 MONEY, WHEN, REF = r"GHS ([\d,]+)(?:\.(\d\d))?", r"(\d\d)/(\d\d) (\d\d):(\d\d)", r"(?:Ref |Adanse: )?TB-\d+"
 FACT = re.compile(f"{MONEY}|{WHEN}|{REF}")
 
@@ -42,6 +45,11 @@ def clock(hour: int) -> list[str]:
     return [part, HOURS[hour % 12]]
 
 
+def sure(words: list[str]) -> list[str]:
+    """The fact, or nothing if any word in it could be misheard."""
+    return [] if UNSURE & set(words) else words
+
+
 def spell(text: str) -> str:
     text = text.lower()
     for a, b in SOUNDS:
@@ -64,9 +72,9 @@ def pieces(text: str) -> list[str] | None:
             cedis, pesewas = int(m[1].replace(",", "")), int(m[2] or 0)
             if cedis > 99_999:
                 return None
-            out += ["sidi", *amount(cedis)] + (["ne pɛsewa", *number(pesewas).split()] if pesewas else [])
+            out += sure(["sidi", *amount(cedis)] + (["ne pɛsewa", *number(pesewas).split()] if pesewas else []))
         elif m[3]:
-            out += ["ɛda a ɛtɔ so", *number(int(m[3])).split(), *clock(int(m[5]))] + (["apa ho simma", *number(int(m[6])).split()] if int(m[6]) else [])
+            out += ["ɛda a ɛtɔ so", *number(int(m[3])).split()] + sure(clock(int(m[5])) + (["apa ho simma", *number(int(m[6])).split()] if int(m[6]) else []))
     out += sentences(text[at:])
     return [w for w in out if w]
 
@@ -83,6 +91,8 @@ def name(words: str) -> str:
     return hashlib.sha1(words.encode()).hexdigest()[:12] + ".mp3"
 
 
+# Shown on the USSD menu and never said on a call.
+SCREEN_ONLY = {"home", "no_case", "o_report", "o_check", "o_mine", "o_times", "o_safe", "o_home", "o_lang", "o_more", "times", "safe", "p_back", "p_coming", "p_checking", "p_ok", "p_no", "p_wait", "hours", "days", "working days"}
 CLIPS = {f.name for f in FOLDER.glob("*.mp3")}
 
 
@@ -98,7 +108,7 @@ def everything() -> list[str]:
     from .messages import T, WHAT
     facts = dict(amt="1", due="1", when="01/01 01:00", ref="TB-0001")
     out = {"sidi", "ne pɛsewa", "apa ho simma", "apem", "mpem", "ɛda a ɛtɔ so", *HUNDREDS[1:], *ONES, *TEENS, *TENS[2:], *HOURS, *(clock(h)[0] for h in range(24)), *menu(list("123456789"))}
-    for template in [*T["tw"].values(), *S["tw"].values()]:
+    for template in [*T["tw"].values(), *(v for k, v in S["tw"].items() if k not in SCREEN_ONLY)]:
         for what in WHAT["tw"].values():
             out |= set(pieces(template.format(what=what, **facts)))
-    return sorted(out)
+    return sorted(out - UNSURE)

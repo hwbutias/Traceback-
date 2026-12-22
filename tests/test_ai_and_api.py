@@ -516,6 +516,48 @@ def test_visitors_see_totals_but_no_bank_records():
     seen = as_["agent"].get("/api/overview").json(); assert seen["queue"] and seen["shared"] and seen["hotspots"]
 
 
+@pytest.mark.parametrize("lang", ["en", "tw"])
+def test_every_ussd_choice_works_and_fits_one_screen(lang):
+    c.post("/api/reset"); start_story("yaw")
+    def home():
+        s = chat("C0001", "8820", "ussd")
+        r = say(s, "7")
+        return r if lang == "en" else say(s, "7")
+    first = home(); assert first["language"] == lang and len(first["options"]) == 9
+    for n in range(1, 10):
+        r = say(home(), str(n))
+        while True:
+            assert r["text"] and len(r["text"]) + sum(len(o) + 4 for o in r["options"]) <= 182 and (r["text"] + "".join(r["options"])).isascii()
+            if r["options"] and r["options"][0] in ("More", "Toa so"):
+                r = say(r, "1")
+            else:
+                break
+    assert "GHS 300" in say(home(), "3")["text"] and "24" in say(home(), "4")["text"]
+
+
+def test_an_alarm_is_reviewed_through_the_api():
+    c.post("/api/reset"); cid = start_story("ama")["case"]; c.post("/api/clock", json={"minutes": 60}); k = web.world.engine.cases[cid]; now = web.world.sim.now
+    from tbengine.models import Evidence
+    web.world.engine.add_evidence(Evidence("LATE", "core", "AUTO-UNDO POSTED", k.debit.ref, k.debit.terminal, k.debit.amount, now, now)); c.post("/api/clock", json={"minutes": 5})
+    o = as_["agent"].get("/api/overview").json(); assert o["alarms"] == 1 and o["queue"][0]["id"] == cid
+    assert as_["officer"].post(f"/api/cases/{cid}/review", json={"reason": "seen"}).status_code == 409
+    assert as_["supervisor"].post(f"/api/cases/{cid}/review", json={"reason": "One credit only"}).status_code == 200
+    assert as_["agent"].get("/api/overview").json()["alarms"] == 0
+
+
+def test_slow_gemini_cannot_hold_up_the_case_engine(monkeypatch):
+    clock, asked = [100.0], []
+    monkeypatch.setattr("tbengine.ai.time.monotonic", lambda: clock[0])
+    def handle(req):
+        asked.append(req.extensions["timeout"]["read"]); clock[0] += asked[-1]
+        raise httpx.ReadTimeout("slow")
+    r = GeminiReader(LocalReader(), "k", "one, two", httpx.Client(transport=httpx.MockTransport(handle)))
+    for i in range(20):
+        assert r.read("proof", f"wallet barred, value not loaded {i}")[2] == "model"
+    assert clock[0] - 100 <= 2.5
+    clock[0] += 60; r.read("proof", "wallet barred again"); assert len(asked) == 2      # tried again later
+
+
 # ---------- calls that speak Twi ----------
 def test_every_twi_phrase_a_caller_can_hear_has_a_recording():
     from tbengine import speak
@@ -527,11 +569,13 @@ def test_every_twi_phrase_a_caller_can_hear_has_a_recording():
 
 def test_amounts_and_times_are_said_in_twi_words():
     from tbengine.speak import clips, pieces
-    assert pieces("GHS 1,250.50 22/12 13:05 Ref TB-0012.") == ["sidi", "apem", "ahanu", "aduonum", "ne pɛsewa", "aduonum", "ɛda a ɛtɔ so", "aduonu", "mmienu", "awia", "dɔnko", "apa ho simma", "enum"]
+    assert pieces("GHS 1,220.40 22/12 13:05 Ref TB-0012.") == ["sidi", "apem", "ahanu", "aduonu", "ne pɛsewa", "aduanan", "ɛda a ɛtɔ so", "aduonu", "mmienu", "awia", "dɔnko", "apa ho simma", "enum"]
     assert pieces("GHS 20,000") == ["sidi", "mpem", "aduonu"] and pieces("GHS 0.05") == ["sidi", "siro", "ne pɛsewa", "enum"]
+    assert pieces("Wo sika, GHS 50, 22/12 10:00 no") == ["wo sika", "ɛda a ɛtɔ so", "aduonu", "mmienu", "anɔpa", "nnɔn du", "no"]        # an unclear amount is left out, never guessed
+    assert "awia" not in pieces("GHS 20 22/12 15:55") and "nnɔn nnan" not in pieces("22/12 16:00")
     assert pieces("GHS 2,000,000") is None and clips("GHS 2,000,000") == [] and clips("Saa nsɛm yi nni hɔ da") == []        # never half a message
     for n in range(1, 100_000, 37):
-        assert clips(f"GHS {n:,}")
+        said = pieces(f"wie GHS {n:,}.{n % 100:02d}"); assert said == ["wie"] or clips(f"wie GHS {n:,}.{n % 100:02d}")
 
 
 def test_no_recorded_number_sounds_like_a_different_number():
@@ -547,6 +591,8 @@ def test_a_customer_who_cannot_read_only_has_to_answer_and_listen():
     c.post("/api/reset"); start_story("yaw")
     m = [m for m in next(x for x in c.get("/api/customers").json() if x["id"] == "C0001")["messages"] if m["channel"] == "voice"][-1]
     r = c.post("/api/chat", json={"customer": "C0001", "channel": "voice", "answer": m["id"]}).json()
+    assert "300" not in r["text"] and "ATM" not in r["text"] and r["clips"]     # whoever picks up hears no payment details yet
+    assert say(r, "5") == r; r = say(r, "1"); assert "300" in r["text"]
     assert m["clips"] and r["clips"][:len(m["clips"])] == m["clips"] and r["language"] == "tw" and r["options"] == [] and not r["end"]
     for key in ("8", "4"):
         assert say(r, key) == r                                             # any slip simply plays it again
@@ -564,4 +610,12 @@ def test_calling_in_reads_out_every_choice_and_switches_language():
     r = say(r, "8820"); assert r["options"] and r["clips"] and say(r, "8") == r
     for key in ("1", "1", "3"):                                              # the case, then why it is urgent, then food
         r = say(r, key); assert r["clips"], r["text"]
+    seen, todo = set(), [()]                                                 # then every menu a caller can reach, four keys deep
+    while todo:
+        path = todo.pop(); r = chat("C0001", "8820", "voice")
+        for key in path:
+            r = say(r, key)
+        assert r["clips"], r["text"]
+        if len(path) < 4 and r["text"] not in seen:
+            seen.add(r["text"]); todo += [(*path, str(i)) for i in range(1, len(r["options"]) + 1)]
     assert chat("C0007", "9934", "whatsapp")["clips"] == []

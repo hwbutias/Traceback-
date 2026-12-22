@@ -38,7 +38,7 @@ def merchant_proof(debit, ref: str) -> str:
             f"showed failed. Bank reference {debit.ref}. Please do not charge the customer again. Ref {ref}.")
 
 
-SHORT = str.maketrans({"ɛ": "e", "ɔ": "o", "Ɛ": "E", "Ɔ": "O", "₵": "S"})
+SHORT = str.maketrans({"ɛ": "e", "ɔ": "o", "Ɛ": "E", "Ɔ": "O", "₵": "S", "·": "-"})
 
 
 def render(stage: str, lang: str, debit, ref: str, due: int = 0, channel: str = "whatsapp") -> str:

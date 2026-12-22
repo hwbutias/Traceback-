@@ -53,3 +53,16 @@ Data: Financial Inclusion Speech Dataset, Ashesi University and Nokwary Technolo
 A 281,000-parameter convolutional network over 40 mel bands, trained on 19,438 examples. The confidence cut-off was chosen on separate validation speakers. `tbengine/twi_commands.npz` holds the weights (about 1 MB).
 
 These are the experiment scripts as run, in this order: `prep.py`, `asr.py` and `gem.py` (other tools), `score.py`, `feats.py`, `train.py`, `big.py`, `final.py`. They expect the dataset's parquet files in the working folder and need torch, transformers, librosa, pyarrow, scipy and soundfile, which the app does not.
+
+## The Twi voice
+
+TraceBack also speaks Twi on calls. `say.py` made 156 short clips once, on a computer, and the app only plays them (`tbengine/speak.py`, `tbengine/web/twi/`). No speech model runs on the server.
+
+- **Voice:** [VITS Open Bible Twi-Asante](https://huggingface.co/multilingual-tts/VITS-OpenBible-Twi-Asante). Its page says "trained from scratch on the Open Bible corpus" and gives the licence CC BY-SA 4.0. The [recordings' page](https://huggingface.co/datasets/davidguzmanr/open-bible-resources) states no licence that we could find, so confirm that with [open.bible](https://open.bible/) before real use. [Licence of the clips](../tbengine/web/twi/LICENSE.md).
+- **Choosing the best take:** each phrase was spoken up to 12 times, and each number word up to 120 times. The Akan listener `waxal-benchmarking/mms-300m-waxal-aka` wrote down every take, and we kept the best one.
+- **Numbers:** a wrong amount is the worst mistake here. In our first try the listener could take 44 of 100 number clips for another number. So we now record each number word once and join them, as in "aduonu" + "enum", and keep the take least like any other number. `number_check.py` tests this.
+- **Three words it will not say:** 50 (aduonum), 90 (aduɔkron) and 4 o'clock (nnɔn nnan) stayed too close to other numbers. If an amount or time needs one, the voice leaves out that amount or time and says the rest. The screen still shows it. **Ask a person to record these three first.** Then take them off `UNSURE` in `tbengine/speak.py` and add their lines to `say-scores.json`.
+- **Result:** judged on spelling, the middle score was 17% of letters wrong. 115 of 156 clips had a quarter or less wrong. 17 had more than a third wrong, so check those first. No number word the app says was nearer to a different number. Every score is in [`say-scores.json`](say-scores.json).
+- **What that does not prove:** we chose the takes with the same listener that scored them, it makes mistakes of its own, and no person has checked the voice yet. A fluent speaker must listen to every clip before a customer does.
+- **Never spoken:** account numbers, PINs and the case number. If any part of a message has no clip, nothing plays and the text stays on screen.
+- **To replace a clip with a real person:** save the recording over the same file name in `tbengine/web/twi/`. `say-scores.json` shows which words are in which file.

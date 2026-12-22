@@ -1,7 +1,7 @@
 """Records the Twi clips that tbengine/speak.py plays. Run from the repository root; the app itself does not need this.
 
 Voice: multilingual-tts/VITS-OpenBible-Twi-Asante (CC BY-SA 4.0). Listener: waxal-benchmarking/mms-300m-waxal-aka.
-Each phrase is spoken up to TAKES times. The take the listener writes down most accurately, in the usual pitch, is kept.
+Each phrase is spoken up to TAKES times (NUMBER_TAKES for number words). The take the listener writes down most accurately, in the usual pitch, is kept.
 Needs torch, torchaudio, torchcodec, transformers, coqui-tts and ffmpeg.
 
     python speech/say.py MODELS_FOLDER 0 4      # part 0 of 4; run the parts side by side
@@ -26,7 +26,7 @@ sys.path[:0] = [".", "speech"]
 from number_check import margin  # noqa: E402
 from tbengine.speak import FOLDER, everything, name  # noqa: E402
 
-RATE, TAKES, NUMBER_TAKES, GOOD, PITCH = 22050, 8, 40, .1, 135
+RATE, TAKES, NUMBER_TAKES, GOOD, PITCH = 22050, 8, 120, .1, 135
 models, part, parts = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 torch.set_num_threads(1)
 voice = Synthesizer(tts_checkpoint=str(models / "openbible/model_last.pth"), tts_config_path=str(models / "openbible/config.json"),
@@ -52,6 +52,7 @@ def wrong(said, heard):
 
 def take(words, seed):
     torch.manual_seed(seed)
+    voice.tts_model.length_scale = (1, 1.15, .9)[seed // 40]       # later takes of a number are also tried slower and faster
     wav = torch.tensor(np.asarray(voice.tts(text=words + ".", split_sentences=False), dtype="float32"))
     with torch.no_grad():
         x = ears(torchaudio.functional.resample(wav, RATE, 16000).numpy(), sampling_rate=16000, return_tensors="pt")

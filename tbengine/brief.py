@@ -17,6 +17,8 @@ CLOSED = {"reversed_auto": "Refunded automatically.", "reversed_staff": "Refunde
 
 
 def _next(c, engine):
+    if c.alarm:
+        return f"{c.alarm}. A supervisor must check both records with core banking and write down what was done.", "Alarm rule: the money is not taken back automatically"
     if not c.open:
         return "Nothing. " + CLOSED.get(c.resolution, ""), "Case record"
     ev = engine.evidence[c.debit.id]
@@ -36,6 +38,8 @@ def _next(c, engine):
                 "Dispute contacts (placeholders)")
     if c.status == "claim_sent":
         return f"Wait for {c.debit.partner} to answer the claim. Chase them if there is no reply by the deadline.", "Bank of Ghana: 2 working days to reply"
+    if c.status == "monitoring" and c.escalated:
+        return f"This hold should have ended by now. Ask {c.debit.partner} for the final status, then record what you found.", "Hold rule"
     if c.status == "monitoring":
         return "Do not refund. Watch the hold until it clears or the deadline passes.", "Hold rule"
     if c.claim == "rejected":

@@ -35,7 +35,7 @@ def unclear(scores):
     """Clips where the listener's words are as close, or closer, to a different number."""
     out = {}
     for group, words in GROUPS.items():
-        for w in dict.fromkeys(words):
+        for w in [w for w in dict.fromkeys(words) if w in scores]:
             heard = scores[w]["heard"]
             rival = min((x for x in dict.fromkeys(words) if x != w), key=lambda x: far(x, heard))
             if far(rival, heard) <= far(w, heard):
@@ -44,8 +44,9 @@ def unclear(scores):
 
 
 if __name__ == "__main__":
-    bad = unclear(json.load(open(sys.argv[1])))
+    scores = json.load(open(sys.argv[1]))
+    bad = unclear(scores)
     for w, (group, heard, rival) in bad.items():
         print(f"{group}: {w} | heard {heard} | could be {rival}")
     for g, words in GROUPS.items():
-        print(f"{g}: {len(set(words)) - sum(b[0] == g for b in bad.values())} of {len(set(words))} clear")
+        print(f"{g}: {len(set(words) & set(scores)) - sum(b[0] == g for b in bad.values())} of {len(set(words))} clear")

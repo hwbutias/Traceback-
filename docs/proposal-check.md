@@ -26,7 +26,7 @@ Checked on 22 December 2026 against the approved proposal. Everything runs on sy
 | Extra | State | Where to see it |
 |---|---|---|
 | Customer can say it is urgent | Works. Moves the case up the queue, never changes the decision | "It is urgent" after opening a case |
-| Separate USSD choices to report and to check | Works, simulated | Yaw's phone, USSD |
+| Full USSD menu: report, check, payments, refund times, urgent, safety, language, person | Works, simulated, same on MTN, Telecel and AT | Yaw's phone, USSD |
 | Status label on each payment, one-tap report | Works in our simulated app screen, not GCB's real app | Customer phones, GCB app |
 | Late partner: who to call, and the call recorded | Works. Phone numbers are placeholders | Abena's story, then +1 day until it is late |
 | Proof sent to other banks for their customers | Works, simulated. Unclear proof is held for a person | "Another bank's customers" story |

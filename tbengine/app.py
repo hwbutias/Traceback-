@@ -213,7 +213,7 @@ def brief(c):
             "at": d.at, "type": c.type, "cause": c.cause, "confidence": c.confidence, "basis": c.basis, "status": c.status,
             "action": c.action, "owner": c.owner, "deadline": c.deadline, "priority": c.priority, "band": world.engine.rules.band(c.priority), "urgent": c.urgent, "escalated": c.escalated,
             "assigned": c.assigned, "pickup_by": c.pickup_by, "pickup_missed": c.pickup_missed, "risk": c.risk, "needs_review": c.needs_review,
-            "flags": c.flags, "resolution": c.resolution, "resolved": c.resolved, "origin": c.origin, "opened": c.opened}
+            "flags": c.flags, "alarm": c.alarm, "resolution": c.resolution, "resolved": c.resolved, "origin": c.origin, "opened": c.opened}
 
 
 def calls():
@@ -283,7 +283,7 @@ def overview(role: str = Depends(viewer)):
             if d.id in e.case_of:
                 row[e.cases[e.case_of[d.id]].type] += 1
         spots = {(s["kind"], s["name"]): s for days in (4, 1) for s in hotspots.find(e, now, days=days)}
-        needs = [c for c in opened if e.needs_person(c)]
+        needs = [c for c in cs if e.needs_person(c)]
         high = [c for c in needs if e.rules.band(c.priority) == "high"]
         return {"now": now, "mode": e.rules.mode, "payments": len(e.debits), "cases": len(cs), "open": len(opened), "needs_person": len(needs),
                 "overdue": sum(1 for c in opened if c.escalated), "waiting_partner": sum(1 for c in opened if c.status == "claim_sent"),
@@ -294,9 +294,9 @@ def overview(role: str = Depends(viewer)):
                 "scores": live_scores(e, now), "high": len(high), "high_untaken": sum(1 for c in high if not c.assigned),
                 "high_late": sum(1 for c in high if c.pickup_missed),
                 "callbacks": calls() if role else [], "shared": e.shared[::-1][:6] if role else [],
-                "alarms": sum(1 for c in cs if any("refund" in f for f in c.flags)),
+                "alarms": sum(1 for c in cs if c.alarm),
                 "flow": [flow[k] for k in sorted(flow)], "hotspots": list(spots.values()) if role else [],
-                "queue": [brief(c) for c in sorted(needs, key=lambda c: (-c.priority, c.opened))[:5]] if role else [],
+                "queue": [brief(c) for c in sorted(needs, key=lambda c: (not c.alarm, -c.priority, c.opened))[:5]] if role else [],
                 "stories": [{"key": k, "title": v[4], "look": v[5], "customer": v[0], "case": e.case_of.get(world.played.get(k, "")),
                              "played": k in world.played} for k, v in STORIES.items()],
                 "reader": "gemini" if world.reader.on else "local"}
@@ -314,7 +314,7 @@ def cases(view: str = "person", q: str = "", role: str = Depends(signed_in)):
         q = q.strip().lower()
         out = [c for c in e.cases.values() if (keep(c) if not q else q in c.id.lower() or q in e.customers[c.debit.customer].name.lower()
                                                or q == e.customers[c.debit.customer].phone or q == c.debit.ref.lower())]
-        out.sort(key=(lambda c: -c.resolved.timestamp()) if view == "closed" and not q else (lambda c: (not c.open, -c.priority, c.opened)))
+        out.sort(key=(lambda c: -c.resolved.timestamp()) if view == "closed" and not q else (lambda c: (not c.alarm, not c.open, -c.priority, c.opened)))
         return {"total": len(out), "cases": [brief(c) for c in out[:100]]}
 
 
@@ -333,7 +333,7 @@ def case(cid: str, role: str = Depends(signed_in)):
         return {**brief(c), "debit": vars(c.debit), "customer_info": {"name": cust.name, "phone": cust.phone, "account": "••••••" + cust.account[-4:],
                 "language": cust.language, "contact": cust.contact}, "refund_due": c.refund_due, "execute_at": c.execute_at, "claim": c.claim,
                 "brief": write_brief(c, e), "ai_brief": world.reader.on, "callback": next((b for b in calls() if b["case"] == cid), None),
-                "report": c.report, "checks": checks, "why_not_auto": blocked, "risk_why": c.risk_why, "risk_limit": e.rules.risk_review_from, "notes": c.notes, 
+                "report": c.report, "checks": checks, "why_not_auto": blocked, "risk_why": c.risk_why, "risk_limit": e.rules.risk_review_from, "supervisor_above": e.rules.supervisor_above, "notes": c.notes, 
                 "supplied_by": sorted(e.second_person_needed(c)), "priority_why": c.priority_why, "timeline": c.timeline,
                 "evidence": [{**vars(x), "hard": x.hard} for x in e.evidence[c.debit.id]], "messages": world.store.get_messages(case_id=cid),
                 "desk": e.rules.dispute_desks.get(c.debit.partner, ""), "claim_packet": e.claim_packet(c) if c.claim else None,
@@ -375,7 +375,7 @@ def note(cid: str, n: Note, role: str = Depends(signed_in)):
 
 
 @app.post("/api/cases/{cid}/{action}")
-def act(cid: str, action: Literal["approve", "decline", "confirm", "check", "chase", "take"], a: Decision, role: str = Depends(signed_in)):
+def act(cid: str, action: Literal["approve", "decline", "confirm", "check", "chase", "take", "review"], a: Decision, role: str = Depends(signed_in)):
     with world.lock:
         e, now, name = world.engine, world.sim.now, STAFF[role]
         try:
@@ -386,6 +386,8 @@ def act(cid: str, action: Literal["approve", "decline", "confirm", "check", "cha
             elif action == "chase":
                 done = e.log_partner_call(cid, a.reason, name, role, now)
                 world.sim.silent.discard(done.debit.id)          # the simulated bank answers once somebody rings
+            elif action == "review":
+                e.review_alarm(cid, a.reason, name, role, now)
             elif action == "take":
                 e.take(cid, name, role, now)
             elif action == "confirm":
