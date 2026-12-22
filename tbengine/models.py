@@ -111,6 +111,7 @@ class Case:
     pickup_by: datetime | None = None   # a high-priority case must be taken by then
     pickup_missed: bool = False
     notes: list = field(default_factory=list)
+    alarm: str = ""                     # something went wrong after a refund; stays until a supervisor reviews it
     checks: list = field(default_factory=list)
     refund_due: int = 0
     execute_at: datetime | None = None

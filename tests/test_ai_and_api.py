@@ -514,3 +514,32 @@ def test_visitors_see_totals_but_no_bank_records():
     assert o["queue"] == o["callbacks"] == o["shared"] == o["hotspots"] == []
     assert c.get("/openapi.json").status_code == 404
     seen = as_["agent"].get("/api/overview").json(); assert seen["queue"] and seen["shared"] and seen["hotspots"]
+
+
+@pytest.mark.parametrize("lang", ["en", "tw"])
+def test_every_ussd_choice_works_and_fits_one_screen(lang):
+    c.post("/api/reset"); start_story("yaw")
+    def home():
+        s = chat("C0001", "8820", "ussd")
+        r = say(s, "7")
+        return r if lang == "en" else say(s, "7")
+    first = home(); assert first["language"] == lang and len(first["options"]) == 9
+    for n in range(1, 10):
+        r = say(home(), str(n))
+        while True:
+            assert r["text"] and len(r["text"]) + sum(len(o) + 4 for o in r["options"]) <= 182 and (r["text"] + "".join(r["options"])).isascii()
+            if r["options"] and r["options"][0] in ("More", "Toa so"):
+                r = say(r, "1")
+            else:
+                break
+    assert "GHS 300" in say(home(), "3")["text"] and "24" in say(home(), "4")["text"]
+
+
+def test_an_alarm_is_reviewed_through_the_api():
+    c.post("/api/reset"); cid = start_story("ama")["case"]; c.post("/api/clock", json={"minutes": 60}); k = web.world.engine.cases[cid]; now = web.world.sim.now
+    from tbengine.models import Evidence
+    web.world.engine.add_evidence(Evidence("LATE", "core", "AUTO-UNDO POSTED", k.debit.ref, k.debit.terminal, k.debit.amount, now, now)); c.post("/api/clock", json={"minutes": 5})
+    o = as_["agent"].get("/api/overview").json(); assert o["alarms"] == 1 and o["queue"][0]["id"] == cid
+    assert as_["officer"].post(f"/api/cases/{cid}/review", json={"reason": "seen"}).status_code == 409
+    assert as_["supervisor"].post(f"/api/cases/{cid}/review", json={"reason": "One credit only"}).status_code == 200
+    assert as_["agent"].get("/api/overview").json()["alarms"] == 0

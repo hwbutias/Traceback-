@@ -99,7 +99,7 @@ GitHub runs all the tests on every push, with a real PostgreSQL, and checks that
 | Staff sign-in | `auth.py` | Sets who may decide a case |
 | Dashboard | `app.py`, `web/` | FastAPI and React, with no build step |
 
-See [the requirements](docs/PRD.md), [a five-minute demo journey](docs/demo-journey.md), [what we promised and what works](docs/proposal-check.md), [where our rules come from](docs/ghana-rules.md), [failure types and ownership](docs/failure-types.md) and [safety and AI guardrails](docs/safety.md).
+See [the audit report](docs/audit-report.md), [the requirements](docs/PRD.md), [a five-minute demo journey](docs/demo-journey.md), [what we promised and what works](docs/proposal-check.md), [where our rules come from](docs/ghana-rules.md), [failure types and ownership](docs/failure-types.md) and [safety and AI guardrails](docs/safety.md).
 
 ## Known limits
 

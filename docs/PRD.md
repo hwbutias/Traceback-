@@ -54,6 +54,7 @@ When a payment fails but the customer is debited, GCB should find it first, tell
 | 23 | Name GCB's own entry points and wallet: *422#, WhatsApp, the toll-free line and G-Money | Shown on the simulated phones and transfers, clearly marked as simulated | Live |
 | 24 | One complete recovery journey anyone can follow | A short script goes from failed debit to detection, evidence, approval, refund, customer message and audit log, and passes an automatic test | Live. See [the demo journey](demo-journey.md) |
 | 25 | Role-based access, as the approved proposal promises | Without a staff sign-in, no case, evidence, log, report or failing location is shown | Live |
+| 26 | A full USSD menu for this service on every network | All nine choices work in English and Twi and fit a 182-character screen. MTN, Telecel and AT open the same menu | Live, simulated |
 
 ## Decisions
 

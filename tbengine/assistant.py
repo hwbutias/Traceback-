@@ -42,6 +42,12 @@ S = {
         "u_other": "Something else",
         "noted": "Thank you, I have noted it. This helps staff see who to help first. It does not change whether you are refunded.",
         "s_new": "We are still checking what happened.",
+        "o_mine": "My payments", "o_times": "Refund times", "o_safe": "Stay safe", "o_home": "Main menu",
+        "times": "Longest wait for a proven failure. GCB ATM: {a}. Other bank's ATM: {b}. Shop: {c}. Transfer: {d}.",
+        "safe": "Never share your PIN or a code sent to you, even with someone who says they are from GCB. We never ask for it.",
+        "hours": "hours", "days": "days", "working days": "working days",
+        "p_back": "money returned", "p_coming": "refund coming", "p_checking": "being checked", "p_ok": "went through",
+        "p_no": "not refunded", "p_wait": "not confirmed yet",
     },
     "tw": {
         "hello": "Akwaaba. Yɛyɛ TraceBack a ɛwɔ GCB. Sɛ yɛbɛbɔ wo ho ban nti, kyerɛw wo akontaa nɔma no mu nɔma 4 a etwa toɔ. Mfa wo PIN nkyerɛ obiara.",
@@ -70,6 +76,12 @@ S = {
         "u_other": "Biribi foforɔ",
         "noted": "Yɛda wo ase, makyerɛw. Ɛboa adwumayɛfoɔ ma wɔhu nea ɛsɛ sɛ wɔdi kan boa no. Ɛnsesa sɛ wobɛnya wo sika anaa.",
         "s_new": "Yɛda so rehwɛ nea ɛsiiɛ.",
+        "o_mine": "Me sika ho nsɛm", "o_times": "Bere a sika bɛba", "o_safe": "Bɔ wo ho ban", "o_home": "San kɔ ahyɛaseɛ",
+        "times": "Bere tenten a ɛsɛ sɛ wotwɛn. GCB ATM: {a}. Bank foforɔ ATM: {b}. Dwadini: {c}. Sika a wode komaa obi: {d}.",
+        "safe": "Mfa wo PIN anaa nɔma a yɛde brɛɛ wo nkyerɛ obiara, sɛ ɔka sɛ ofi GCB mpo a. Yɛremmisa da.",
+        "hours": "nnɔnhwere", "days": "nna", "working days": "adwuma nna",
+        "p_back": "sika no asan aba", "p_coming": "sika no reba", "p_checking": "yɛrehwɛ mu", "p_ok": "ɛkɔɔ yie",
+        "p_no": "sika no amma", "p_wait": "yɛnhunuu mu yie",
     },
 }
 STAGE = {"auto_pending": "refund_coming", "awaiting_approval": "refund_coming", "claim_sent": "claim", "monitoring": "hold", "investigating": "checking"}
@@ -85,6 +97,10 @@ WORDS = {
 
 
 KEYPAD = ("ussd", "voice")
+# The whole USSD service. Report and check stay on 1 and 2.
+HOME = [("o_report", ("recent",)), ("o_check", ("check",)), ("o_mine", ("mine",)), ("o_times", ("times",)), ("o_urgent", ("hurry",)),
+        ("o_safe", ("safe",)), ("o_lang", ("lang",)), ("o_human", ("human",)), ("o_end", ("end",))]
+SHORT_STATE = {"refunded": "p_back", "released": "p_back", "refund_coming": "p_coming", "proof": "p_ok", "rejected": "p_no"}
 MAX_CHATS = 1000
 HANDOFF = ("human", "human_unknown", "locked")       # replies that put the customer on the staff call list
 
@@ -159,6 +175,8 @@ class Assistant:
             return self._do(sid, s, (found,), now)
         if found in ("twi", "english"):
             s["lang"] = "tw" if found == "twi" else "en"
+            if s["channel"] == "ussd":
+                return self._do(sid, s, ("home",), now)
             return self._out(sid, "lang", menu=True)
         return self._out(sid, "limits", menu=True)
 
@@ -198,7 +216,7 @@ class Assistant:
             if s["after"]:
                 return self._do(sid, s, ("debit", s["after"]), now)
             if s["channel"] == "ussd":
-                return self._out(sid, "home", menu=True)
+                return self._do(sid, s, ("home",), now)
             return self._status(sid, s, now)
         s["tries"] += 1
         if s["tries"] >= 3:
@@ -251,6 +269,20 @@ class Assistant:
             return self._status(sid, s, now) if live else self._out(sid, "no_case", menu=True)
         if kind == "recent":
             return self._recent(sid, s, now)
+        if kind == "home":
+            return self._out(sid, "home", choices=HOME)
+        if kind in ("safe", "times"):
+            w, r = S[s["lang"]], self.e.rules.refund_within
+            say = lambda ch: f"{r[ch][0]} {w[r[ch][1]]}"
+            return self._out(sid, kind, {"a": say("atm_own"), "b": say("atm_other"), "c": say("pos"), "d": say("transfer_bank")}, menu=True)
+        if kind == "lang":
+            s["lang"] = "en" if s["lang"] == "tw" else "tw"
+            return self._out(sid, "home", choices=HOME)
+        if kind == "mine":
+            return self._mine(sid, s)
+        if kind == "hurry":
+            live = [c for c in (self.e.cases[self.e.case_of[i]] for i in self.e.by_customer[s["cust"].id][::-1] if i in self.e.case_of) if c.open]
+            return self._do(sid, s, ("urgent", live[0].id), now) if live else self._out(sid, "no_case", menu=True)
         if kind == "urgent":
             return self._out(sid, "why_urgent", choices=[(k, ("urgent_for", act[1], k)) for k in ("u_school", "u_hospital", "u_food", "u_other")])
         if kind == "urgent_for":
@@ -279,6 +311,15 @@ class Assistant:
         s["state"] = "over"
         return self._out(sid, "bye", end=True)
 
+    def _mine(self, sid, s):
+        """The last three payments and where each one stands."""
+        w, lines = S[s["lang"]], []
+        for i in self.e.by_customer[s["cust"].id][-3:][::-1]:
+            d, case = self.e.debits[i], self.e.cases.get(self.e.case_of.get(i, ""))
+            state = SHORT_STATE.get(stage_of(case), "p_checking") if case else "p_ok" if i in self.e.completed else "p_wait"
+            lines.append(f"GHS {cedis(d.amount)}, {d.at:%d/%m %H:%M}: {w[state]}.")
+        return self._out(sid, "none" if not lines else None, raw=" ".join(lines) or None, menu=True)
+
     def _urgent(self, s, c, now):
         why = s.pop("urgent", "")           # said in their own words, before they confirmed the payment
         if why:
@@ -302,7 +343,7 @@ class Assistant:
         words = S[s["lang"]]
         text = raw or words[key].format(**(facts or {}))
         if menu:
-            look = [("o_report", ("recent",)), ("o_check", ("check",))] if s["channel"] == "ussd" else [("o_status", ("status",))]
+            look = [("o_home", ("home",))] if s["channel"] == "ussd" else [("o_status", ("status",))]
             ask = [("o_urgent", ("urgent", case.id))] if case and case.open and not case.urgent and case.status != "auto_pending" else []
             choices = ask + look + [("o_human", ("human",)), ("o_end", ("end",))]
         s["choices"] = [(words.get(k, k), a) for k, a in choices or []]

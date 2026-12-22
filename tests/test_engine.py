@@ -475,3 +475,40 @@ def test_an_overruled_delivery_record_stays_visible_in_the_checks(w):
     c = w.e.customer_report(d.id, "No cash", w.now); w.e.record_check(c.id, "failed", "cash over", "Ann", "officer", w.now)
     k = next(k for k in w.e.money_checks(c, w.now, False, "officer", "Bea") if k["name"].startswith("No standing record"))
     assert k["ok"] and "Overruled" in k["detail"] and "DISP-OK" in k["detail"]
+
+
+# ---------- found in the December audit ----------
+def test_a_second_confirmation_cannot_free_the_first_person_to_approve(w):
+    d = w.debit(channel="transfer_wallet", amount=20000); e = w.ev(d, "proof", "wallet barred, value not loaded"); e.reason, e.read_by = "WALLET_REJECTED", "model"
+    w.at(40); c = w.case(d)
+    w.e.confirm_reading(c.id, e.id, "Ann", "officer", w.now)
+    with pytest.raises(NotAllowed, match="already confirmed"):
+        w.e.confirm_reading(c.id, e.id, "Ben", "supervisor", w.now)
+    with pytest.raises(NotAllowed, match="Checked by one person"):
+        w.e.approve(c.id, "Ann", "officer", w.now)
+    assert w.e.approve(c.id, "Ben", "supervisor", w.now).resolution == "reversed_staff"
+
+
+def test_only_a_supervisor_declines_above_the_officer_limit(w):
+    d = w.fail(amount=250000); w.at(40); c = w.case(d)
+    with pytest.raises(NotAllowed, match="only a supervisor can decline"):
+        w.e.reject(c.id, "Ann", "officer", w.now, "no")
+    assert w.e.reject(c.id, "Ben", "supervisor", w.now, "Customer withdrew the claim").resolution == "declined"
+
+
+@pytest.mark.parametrize("source,raw", [("core", "AUTO-UNDO POSTED"), ("proof", "DISP-OK 25 NOTES TAKEN")])
+def test_an_alarm_after_a_refund_waits_for_a_supervisor(w, source, raw):
+    d = w.fail(); w.at(30); c = w.case(d); assert c.resolution == "reversed_auto" and not w.e.needs_person(c)
+    w.ev(d, source, raw, 60); w.at(60)
+    assert c.alarm and w.e.needs_person(c) and len(w.e.store.all_reversals()) == 1
+    for role, note in (("officer", "checked"), ("supervisor", " ")):
+        with pytest.raises(NotAllowed):
+            w.e.review_alarm(c.id, note, "X", role, w.now)
+    w.e.review_alarm(c.id, "Core banking shows one credit only", "Ben", "supervisor", w.now)
+    assert not w.e.needs_person(c) and c.flags and w.e.store.get_audit()[0]["event"] == "alarm_reviewed"
+
+
+def test_an_overdue_hold_reaches_a_person(w):
+    d = w.debit(channel="online"); w.ev(d, "switch", "RC=09"); w.at(20); c = w.case(d)
+    assert c.status == "monitoring" and not w.e.needs_person(c)
+    w.at(60 * 24 * 4); assert c.escalated and w.e.needs_person(c)
