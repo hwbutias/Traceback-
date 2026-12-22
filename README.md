@@ -54,7 +54,7 @@ To decide cases, staff must sign in. Set the passwords before you start the serv
 | Staff sign-in | `STAFF_OFFICER_PASSWORD`, `STAFF_SUPERVISOR_PASSWORD`, `STAFF_AGENT_PASSWORD`, each 12 characters or more. An account without one is switched off. |
 | PostgreSQL instead of in-memory SQLite | `DATABASE_URL=postgresql+psycopg://user@host/db`. **Use an empty database: TraceBack's tables are dropped at every start.** |
 | Different limits and deadlines | `BANK_RULES=rules.json`, with any field from `tbengine/config.py` |
-| Gemini reads unfamiliar log wording and customers' own words, and shortens case briefs | `GEMINI_API_KEY` and `GEMINI_MODEL`. Without them, local models and rules take over. Never commit the key. |
+| Gemini reads unfamiliar log wording and customers' own words, and shortens case briefs | `GEMINI_API_KEY` and `GEMINI_MODEL`. List two models with a comma, and the second is used when the first is busy. Without them, local models and rules take over. Never commit the key. |
 
 ## Test and measure
 

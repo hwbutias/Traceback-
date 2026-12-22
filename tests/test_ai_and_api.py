@@ -480,3 +480,13 @@ def test_old_chats_are_forgotten_before_memory_fills(monkeypatch):
     monkeypatch.setattr(assistant, "MAX_CHATS", 3)
     ids = [c.post("/api/chat", json={"customer": "C0000"}).json()["session"] for _ in range(5)]
     assert len(web.world.assistant.sessions) == 3 and ids[-1] in web.world.assistant.sessions and ids[0] not in web.world.assistant.sessions
+
+
+def test_a_busy_model_hands_over_to_the_next_one():
+    asked = []
+    def handle(req):
+        m = json.loads(req.content)["model"]; asked.append(m)
+        return httpx.Response(503) if m == "busy" else httpx.Response(200, json={"choices": [{"message": {"content": '{"reason":"WALLET_REJECTED","confidence":0.9}'}}]})
+    r = GeminiReader(LocalReader(), "k", "busy, spare", httpx.Client(transport=httpx.MockTransport(handle)))
+    assert r.read("proof", "one")[2] == "llm" and r.read("proof", "two")[2] == "llm"
+    assert asked == ["busy", "spare", "spare"]                   # the busy model is left alone for a while

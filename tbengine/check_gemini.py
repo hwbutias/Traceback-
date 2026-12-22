@@ -30,7 +30,7 @@ HARD = [
 def main():
     local = LocalReader()
     g = GeminiReader(local, client=httpx.Client(timeout=30))
-    if not (g.key and g.model):
+    if not (g.on):
         sys.exit("Set GEMINI_API_KEY and GEMINI_MODEL first.")
     rows = [("hard", w, r) for w, r in HARD]
     if "--all" in sys.argv:
@@ -39,7 +39,7 @@ def main():
     for kind, words, want in rows:
         t = time.monotonic()
         try:
-            got = g._ask(words)                 # called directly so a failure is never hidden by the fallback
+            got = g._ask(g.models[0], words)                 # called directly so a failure is never hidden by the fallback
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as err:
             print("CALL FAILED:", type(err).__name__, getattr(getattr(err, "response", None), "status_code", ""), "|", words[:50])
             failed += 1

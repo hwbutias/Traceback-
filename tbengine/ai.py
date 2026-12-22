@@ -51,6 +51,7 @@ class LocalReader:
 
 class GeminiReader:
     """Optional. Uses Gemini when GEMINI_API_KEY and GEMINI_MODEL are set; otherwise the local reader.
+    GEMINI_MODEL may name several models, separated by commas: the next is tried when one is busy.
 
     Guardrails: the log line is masked and passed as quoted data; the reply must be one of our
     reason codes; anything else, or any error, falls back. A reading is never hard evidence.
@@ -61,17 +62,17 @@ class GeminiReader:
     def __init__(self, fallback, key=None, model=None, client=None):
         self.fallback = fallback
         self.key = key or os.getenv("GEMINI_API_KEY", "")
-        self.model = model or os.getenv("GEMINI_MODEL", "")
-        self.client = client or httpx.Client(timeout=8)
+        self.models = [m.strip() for m in (model or os.getenv("GEMINI_MODEL", "")).split(",") if m.strip()]
+        self.client = client or httpx.Client(timeout=5)
         self.cache = {}
-        self.paused_until = 0.0
+        self.paused = {}             # model -> when to try it again
 
     def read(self, source, raw):
-        if source != "proof" or not (self.key and self.model):
+        if source != "proof" or not self.on:
             return self.fallback.read(source, raw)
         line = mask(raw)
         if line not in self.cache:
-            got = self._guard(lambda: (self._ask(line),))
+            got = self._guard(lambda model: (self._ask(model, line),))
             if not got:
                 return self.fallback.read(source, raw)
             self.cache[line] = got[0]
@@ -80,34 +81,37 @@ class GeminiReader:
 
     @property
     def on(self):
-        return bool(self.key and self.model)
+        return bool(self.key and self.models)
 
     def _guard(self, call):
         """None when Gemini is off, resting or unwell, so callers use their fallback."""
-        if not self.on or time.monotonic() < self.paused_until:
+        if not self.on:
             return None
-        try:
-            return call()
-        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
-            self.paused_until = time.monotonic() + 60       # do not hold up cases while Gemini is unwell
-            return None
+        for model in self.models:
+            if time.monotonic() < self.paused.get(model, 0):
+                continue
+            try:
+                return call(model)
+            except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
+                self.paused[model] = time.monotonic() + 20       # do not hold up cases while this model is unwell
+        return None
 
     def try_ask(self, prompt, text, name, schema):
-        return self._guard(lambda: self._post(prompt, text, name, schema))
+        return self._guard(lambda model: self._post(model, prompt, text, name, schema))
 
-    def _post(self, prompt, text, name, schema):
+    def _post(self, model, prompt, text, name, schema):
         # Gemini's OpenAI-compatible endpoint, which takes the key as a standard bearer token.
         r = self.client.post("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
                              headers={"Authorization": f"Bearer {self.key}"},
-                             json={"model": self.model, "messages": [{"role": "user", "content": prompt + json.dumps(text)}],
+                             json={"model": model, "messages": [{"role": "user", "content": prompt + json.dumps(text)}],
                                    "response_format": {"type": "json_schema", "json_schema": {"name": name, "schema": schema}}})
         r.raise_for_status()
         return json.loads(r.json()["choices"][0]["message"]["content"])
 
-    def _ask(self, line):
+    def _ask(self, model, line):
         schema = {"type": "object", "required": ["reason", "confidence"], "properties": {
             "reason": {"type": "string", "enum": READABLE + ["UNKNOWN"]}, "confidence": {"type": "number"}}}
-        out = self._post(self.PROMPT, line, "reading", schema)
+        out = self._post(model, self.PROMPT, line, "reading", schema)
         conf = float(out["confidence"])
         if out["reason"] not in READABLE or not 0 <= conf <= 1:
             return None

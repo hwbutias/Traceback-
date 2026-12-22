@@ -55,7 +55,7 @@ def main():
     for words, *want in SAID:
         if g:
             try:
-                got = clean(g._post(PROMPT, mask(words), "message", SCHEMA))
+                got = clean(g._post(g.models[0], PROMPT, mask(words), "message", SCHEMA))
             except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as err:
                 print("CALL FAILED:", type(err).__name__, getattr(getattr(err, "response", None), "status_code", ""), "|", words[:50])
                 time.sleep(4.5)
