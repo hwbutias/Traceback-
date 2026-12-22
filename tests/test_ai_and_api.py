@@ -444,3 +444,13 @@ def test_the_complete_demo_journey():
     assert next(p for p in c.get("/api/customers").json() if p["id"] == "C0005")["payments"][0]["label"] == "Money returned"
     assert {"case_opened", "case_taken", "evidence_confirmed", "reversal_posted", "customer_told"} <= {t["event"] for t in k["timeline"]}
     assert c.get("/api/audit").json()["check"]["ok"]
+
+
+def test_a_busy_model_hands_over_to_the_next_one():
+    asked = []
+    def handle(req):
+        m = json.loads(req.content)["model"]; asked.append(m)
+        return httpx.Response(503) if m == "busy" else httpx.Response(200, json={"choices": [{"message": {"content": '{"reason":"WALLET_REJECTED","confidence":0.9}'}}]})
+    r = GeminiReader(LocalReader(), "k", "busy, spare", httpx.Client(transport=httpx.MockTransport(handle)))
+    assert r.read("proof", "one")[2] == "llm" and r.read("proof", "two")[2] == "llm"
+    assert asked == ["busy", "spare", "spare"]                   # the busy model is left alone for a while
