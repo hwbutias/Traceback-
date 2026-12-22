@@ -1,8 +1,8 @@
 # TraceBack MVP audit
 
-22 December 2026. Everything here was tested on a copy of the app with synthetic data. No bank or network was contacted.
+22 December 2026. Tested on a copy of the app with synthetic data, then checked on the live site. No bank or network was contacted.
 
-**Result:** the MVP works from failed payment to refund. The audit confirmed 11 defects, 3 of them serious. All 11 are fixed, and each money fix has a permanent test. The main work left needs people outside the code: testers, a fluent Twi reader and GCB.
+**Result:** the MVP works from failed payment to refund. The audit confirmed 12 defects, 3 of them serious. All 12 are fixed, and each money fix has a permanent test. The main work left needs people outside the code: testers, a fluent Twi reader and GCB.
 
 ## 1. What already works
 
@@ -46,6 +46,7 @@ These are results on data we made, not bank performance.
 | 9 | Low | A search with no match still showed another customer's case | Search "zzzz" | Shows a clear "no match" message only |
 | 10 | Low | Buttons could be pressed before the required note was written | Press Decline with an empty note | Buttons stay off until there is a note |
 | 11 | Low | Resetting looked like a freeze | Tap Reset demo | Shows progress |
+| 12 | Medium | A slow reply from Gemini could freeze a story for up to 9 seconds | Found on the live site while Google was busy | Waits 2.5 seconds at most, then uses our own reader |
 
 Bugs 3 and 11 were found and fixed earlier the same day.
 
@@ -79,7 +80,7 @@ Checked at phone (390), tablet (820) and desktop (1366) widths, with an automati
 
 | Order | Work | Who |
 |---|---|---|
-| 1 | Put this version live and check sign-in there | Us |
+| 1 | Sign in once on the live site to confirm the staff passwords | Team |
 | 2 | Tests with customers and bank staff, then fix what confuses them | Team |
 | 3 | Check the Twi wording | Fluent speaker |
 | 4 | Review and add spoken Twi calls | Us |
@@ -90,13 +91,14 @@ Checked at phone (390), tablet (820) and desktop (1366) widths, with an automati
 
 | Test | Result |
 |---|---|
-| Automatic tests, SQLite | 114 of 114 passed |
-| Automatic tests, SQLite and PostgreSQL 16 | 161 of 161 passed |
+| Automatic tests, SQLite | 115 of 115 passed |
+| Automatic tests, SQLite and PostgreSQL 16 | 161 of 161 passed, before fix 12 |
 | Evaluation repeated | Same detection and refund figures. The log has 24 more entries because overdue holds now alert staff |
 | Browser: 12 stories as visitor and as staff, 11 phones, 3 staff accounts | No page errors |
 | Speed on the test copy | Every page's data in under 30 ms |
+| Live site, after the update | Visitors are refused cases, the audit log and the report. All 12 stories, the customer tasks and all nine USSD choices work. Slowest story 1.8 seconds, one day forward about 4, reset about 12 |
 
-**Not tested:** real calls or messages, a real microphone, many people at once, and these fixes on the live site.
+**Not tested:** real calls or messages, a real microphone, many people at once, and staff sign-in on the live site after the update, because only the team has the passwords.
 
 **About USSD on every network:** GCB's *422# belongs to GCB. Third-party guides say it works on all networks. Our menu covers TraceBack's own service only. Services such as MTN MoMo's belong to those companies, so TraceBack does not copy them.
 
