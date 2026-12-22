@@ -86,6 +86,7 @@ WORDS = {
 
 KEYPAD = ("ussd", "voice")
 MAX_CHATS = 1000
+HANDOFF = ("human", "human_unknown", "locked")       # replies that put the customer on the staff call list
 
 # Amounts are recognised but not used: only 5 and 10 cedis were ever tested.
 SPOKEN = {"yes": "Aane (yes)", "no": "Daabi (no)", "help": "Boa me (help me)", "balance": "Me sika no aka sɛn (how much money is left)"}
@@ -307,9 +308,9 @@ class Assistant:
         s["choices"] = [(words.get(k, k), a) for k, a in choices or []]
         labels = [k for k, _ in s["choices"]]
         if s["channel"] == "ussd":           # basic phones: plain letters
-            return self._screen(sid, s, text.translate(SHORT), s["choices"], end)
+            return {**self._screen(sid, s, text.translate(SHORT), s["choices"], end), "handoff": key in HANDOFF}
         return {"session": sid, "text": text, "options": labels, "end": end, "language": s["lang"],
-                "can_speak": s["state"] == "open"}
+                "can_speak": s["state"] == "open", "handoff": key in HANDOFF}
 
     def _screen(self, sid, s, text, choices, end):
         """A USSD screen holds 182 characters, so longer replies continue on a second screen."""
