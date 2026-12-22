@@ -468,3 +468,10 @@ def test_notes_are_logged_and_never_count_as_evidence(w):
     assert c.notes[0]["by"] == "Cal" and len(w.e.evidence[d.id]) == n and not w.e.store.all_reversals()
     with pytest.raises(NotAllowed): w.e.add_note(c.id, "  ", "Cal", "agent", w.now)
     assert w.e.store.get_audit(c.id)[0]["event"] == "note_added"
+
+
+def test_an_overruled_delivery_record_stays_visible_in_the_checks(w):
+    d = w.debit(amount=10000); w.ev(d, "proof", "DISP-OK 1 NOTES TAKEN"); w.ev(d, "switch", "RC=00"); w.at(40)
+    c = w.e.customer_report(d.id, "No cash", w.now); w.e.record_check(c.id, "failed", "cash over", "Ann", "officer", w.now)
+    k = next(k for k in w.e.money_checks(c, w.now, False, "officer", "Bea") if k["name"].startswith("No standing record"))
+    assert k["ok"] and "Overruled" in k["detail"] and "DISP-OK" in k["detail"]

@@ -52,7 +52,7 @@ def write(c, engine) -> list[dict]:
             "text": f"GHS {cedis(d.amount)} {PLACE[d.family]} {d.terminal} on {d.at:%d %b at %H:%M}. {c.cause}."}]
     if c.report:
         out.append({"name": "Customer said", "text": c.report, "source": "Customer report"})
-    said = [f"{d.partner} says “{e.raw}”" + ("" if e.hard else " (not confirmed yet)") for e in proof] + [f"{'Core banking' if e.source == 'core' else 'Claim reply'} says “{e.raw}”" for e in bank]
+    said = [f"{e.confirmed_by if e.read_by == 'staff' else d.partner} says “{e.raw}”" + ("" if e.hard else " (not confirmed yet)") for e in proof] + [f"{'Core banking' if e.source == 'core' else 'Claim reply'} says “{e.raw}”" for e in bank]
     out.append({"name": "What proves it", "source": ", ".join(e.id for e in proof + bank) or "Evidence list",
                 "text": "; ".join(said) + "." if said else f"No proof has arrived from {d.partner}."})
     if c.urgent:

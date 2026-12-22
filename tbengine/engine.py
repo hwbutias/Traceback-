@@ -352,7 +352,9 @@ class Engine:
         def check(name, ok, detail):
             out.append({"name": name, "ok": bool(ok), "detail": detail})
         check("Hard evidence of failure", hard, hard[-1].raw if hard else "None on file")
-        check("No record says it was delivered", not against, against[0].raw if against else "None found")
+        overruled = [e for e in ev if REASONS[e.reason][0] == "delivered" and e not in against]
+        check("No standing record says it was delivered", not against, against[0].raw if against
+              else f"Overruled by a staff check: {overruled[0].raw}" if overruled else "None found")
         check("Not already refunded", d.id not in self.refunded and not self.store.reversal(d.id)
               and not any(REASONS[e.reason][0] == "reversed" for e in ev), "Checked ledger and bank undo")
         check("Money is in GCB's hands", not self._with_other_party(c) or c.claim == "accepted",
