@@ -102,7 +102,7 @@ See [the requirements](docs/PRD.md), [a five-minute demo journey](docs/demo-jour
 
 ## Known limits
 
-- Staff sign-in uses three shared role accounts. A real bank needs one account per person and its own single sign-on. Visitors can read everything without signing in, so do not put real data here.
+- Staff sign-in uses three shared role accounts. A real bank needs one account per person and its own single sign-on. This is a public demo: visitors can read everything except staff notes without signing in, so do not put real data here.
 - Open cases live in memory and the demo world is rebuilt at start-up, so a restart loses them.
 - The two-person rule compares sign-in accounts. With shared accounts it cannot tell two people using the same one apart. If the supervisor supplies the proof for a refund above GHS 2,000, a second supervisor is needed, and the demo has only one.
 - "Problems found" on Overview is measured against answers planted in the synthetic data. A real bank has no such answers.

@@ -411,7 +411,10 @@ def test_taking_cases_and_notes_through_the_api():
     assert as_["agent"].post(url + "/take", json={}).status_code == 409
     assert as_["officer"].post(url + "/take", json={}).status_code == 200
     assert as_["agent"].post(url + "/note", json={"text": "Customer called twice"}).status_code == 200
-    d = c.get(url).json(); assert d["assigned"] == "Operations officer" and d["notes"][0]["by"] == "Call-centre agent"
+    d = as_["officer"].get(url).json(); assert d["assigned"] == "Operations officer" and d["notes"][0]["by"] == "Call-centre agent"
+    assert "called twice" in as_["officer"].get("/api/audit").text
+    for path in (url, "/api/audit", "/api/overview", "/api/cases?view=all"):        # visitors never see a staff note
+        assert "called twice" not in c.get(path).text
     assert [x["id"] for x in as_["officer"].get("/api/cases?view=mine").json()["cases"]] == [cid]
     assert c.get("/api/cases?view=mine").json()["cases"] == []
 

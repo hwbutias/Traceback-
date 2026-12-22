@@ -214,6 +214,14 @@ def brief(c):
             "flags": c.flags, "resolution": c.resolution, "resolved": c.resolved, "origin": c.origin, "opened": c.opened}
 
 
+def hide(entry):
+    """What a visitor sees in place of a staff note. The stored log is unchanged."""
+    if entry["event"] != "note_added":
+        return entry
+    text = "Staff note. Sign in to read it."
+    return {**entry, "data": {"text": text}} if "data" in entry else {**entry, "text": text}
+
+
 def calls():
     return [{**b, "name": world.engine.customers[b["customer"]].name} for b in world.engine.callbacks if not b["done_by"]]
 
@@ -331,8 +339,9 @@ def case(cid: str, role: str = Depends(viewer)):
         return {**brief(c), "debit": vars(c.debit), "customer_info": {"name": cust.name, "phone": cust.phone, "account": "••••••" + cust.account[-4:],
                 "language": cust.language, "contact": cust.contact}, "refund_due": c.refund_due, "execute_at": c.execute_at, "claim": c.claim,
                 "brief": write_brief(c, e), "ai_brief": world.reader.on, "callback": next((b for b in calls() if b["case"] == cid), None),
-                "report": c.report, "checks": checks, "why_not_auto": blocked, "risk_why": c.risk_why, "risk_limit": e.rules.risk_review_from, "notes": c.notes,
-                "supplied_by": sorted(e.second_person_needed(c)), "priority_why": c.priority_why, "timeline": c.timeline,
+                "report": c.report, "checks": checks, "why_not_auto": blocked, "risk_why": c.risk_why, "risk_limit": e.rules.risk_review_from, "notes": c.notes if role else [],      # visitors never see staff notes
+                
+                "supplied_by": sorted(e.second_person_needed(c)), "priority_why": c.priority_why, "timeline": [t if role else hide(t) for t in c.timeline],
                 "evidence": [{**vars(x), "hard": x.hard} for x in e.evidence[c.debit.id]], "messages": world.store.get_messages(case_id=cid),
                 "desk": e.rules.dispute_desks.get(c.debit.partner, ""), "claim_packet": e.claim_packet(c) if c.claim else None,
                 "refund_by": e.rules.refund_by(c.debit.channel, c.debit.at), "refund_source": e.rules.refund_source(c.debit.channel)}
@@ -511,9 +520,10 @@ def chat(c: Chat):
 
 
 @app.get("/api/audit")
-def audit(money: bool = False):
+def audit(money: bool = False, role: str = Depends(viewer)):
     with world.lock:
-        return {"check": world.store.verify(), "rows": world.store.get_audit(limit=80, money_only=money)}
+        rows = world.store.get_audit(limit=80, money_only=money)
+        return {"check": world.store.verify(), "rows": [r if role else hide(r) for r in rows]}
 
 
 @app.get("/api/rules")

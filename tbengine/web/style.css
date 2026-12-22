@@ -65,3 +65,4 @@ code{font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywher
 .pays{display:grid;gap:8px;margin-bottom:6px}.pay{background:#fff;border-radius:10px;padding:10px 12px;display:grid;gap:6px}
 .calc{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.calc label{display:grid;gap:5px;font-size:13px;align-content:end}
 .calc input{border:1px solid #bccbc5;border-radius:8px;padding:8px 10px;width:100%;font-size:16px}
+.look{margin:0;padding:10px 24px;background:var(--holdbg);color:var(--hold);font-size:14px}@media(max-width:640px){.look{padding:10px 14px}}
