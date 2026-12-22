@@ -1,0 +1,289 @@
+import os
+from datetime import datetime, timedelta
+
+import pytest
+from sqlalchemy import text
+
+from tbengine.config import BankRules
+from tbengine.engine import Engine, NotAllowed
+from tbengine.models import DELIVERED, HOLD, REAL_FAILURE, UNDETERMINED, Customer, Debit, Evidence
+from tbengine.store import Store
+
+T0 = datetime(2026, 12, 22, 9, 0)
+URLS = ["sqlite://"] + ([os.environ["TEST_PG_URL"]] if os.getenv("TEST_PG_URL") else [])
+
+
+@pytest.fixture(params=URLS, ids=lambda u: u.split(":")[0])
+def w(request):
+    return World(request.param)
+
+
+class World:
+    def __init__(self, url="sqlite://", reader=None, **rules):
+        self.e = Engine([Customer("C1", "Test One", "0990000001", "1000001234"), Customer("C2", "Test Two", "0990000002", "1000005678")],
+                        BankRules(**rules), Store(url), reader=reader)
+        self.n = 0
+
+    def debit(self, amount=50000, channel="atm_own", at=T0, cust="C1", terminal="ATM-1", **k):
+        self.n += 1
+        d = Debit(f"D{self.n}", f"GCB{self.n:06d}", cust, channel, amount, at, terminal, "Partner", 100000)
+        self.e.add_debit(d)
+        return d
+
+    def ev(self, d, source, raw, mins=1, amount=None, ref=None, eid=None):
+        self.n += 1
+        e = Evidence(eid or f"E{self.n}", source, raw, d.ref if ref is None else ref, d.terminal, amount or d.amount, d.at, d.at + timedelta(minutes=mins))
+        self.e.add_evidence(e)
+        return e
+
+    def at(self, mins):
+        self.now = T0 + timedelta(minutes=mins)
+        self.e.tick(self.now)
+
+    def case(self, d):
+        return self.e.cases.get(self.e.case_of.get(d.id, ""))
+
+    def fail(self, **k):
+        d = self.debit(**k)
+        self.ev(d, "switch", "RC=00")
+        self.ev(d, "proof", "DISP-ERR E12 NOTES JAMMED")
+        self.at(10)
+        return d
+
+
+def test_clean_payment_opens_no_case(w):
+    d = w.debit(); w.ev(d, "switch", "RC=00"); w.ev(d, "proof", "DISP-OK 25 NOTES TAKEN"); w.at(60)
+    assert not w.e.cases
+
+
+def test_evidenced_low_value_failure_is_refunded_once_after_the_wait(w):
+    d = w.fail()
+    assert w.case(d).status == "auto_pending" and not w.e.store.all_reversals()
+    w.at(29); assert not w.e.store.all_reversals()
+    w.at(30); w.at(35); w.at(500)
+    r = w.e.store.all_reversals()
+    assert [x["amount"] for x in r] == [50000] and w.case(d).resolution == "reversed_auto"
+    assert w.e.store.get_audit(money_only=True)[0]["data"]["evidence"]
+
+
+def test_bank_undo_during_the_wait_cancels_our_refund(w):
+    d = w.fail(); w.ev(d, "core", "AUTO-UNDO POSTED", 20); w.at(20); w.at(60)
+    assert w.case(d).resolution == "returned_by_bank" and not w.e.store.all_reversals()
+
+
+def test_staff_cannot_refund_before_the_bank_undo_window_ends(w):
+    d = w.fail(amount=60000)
+    with pytest.raises(NotAllowed, match="undo"):
+        w.e.approve(w.case(d).id, "Ann", "officer", w.now)
+    assert not w.e.store.all_reversals()
+    w.at(31); w.e.approve(w.case(d).id, "Ann", "officer", w.now)
+    assert len(w.e.store.all_reversals()) == 1
+
+
+def test_bank_undo_after_our_refund_raises_an_alarm(w):
+    d = w.fail(); w.at(30); w.ev(d, "core", "AUTO-UNDO POSTED", 40); w.at(40)
+    assert "Bank undo arrived after our refund" in w.case(d).flags
+
+
+def test_delivery_record_after_refund_raises_an_alarm(w):
+    d = w.fail(); w.at(30); w.ev(d, "proof", "DISP-OK 1 NOTES TAKEN", 40); w.at(40)
+    assert "Delivery confirmed after refund" in w.case(d).flags and len(w.e.store.all_reversals()) == 1
+
+
+@pytest.mark.parametrize("change,failing", [
+    (dict(amount=50100), "Within the automatic limit"),
+])
+def test_limit(w, change, failing):
+    d = w.fail(**change)
+    assert failing in [k["name"] for k in w.case(d).checks if not k["ok"]] and w.case(d).status == "awaiting_approval"
+
+
+def test_daily_cap_stops_a_third_automatic_refund(w):
+    ds = [w.fail(amount=10000 + i * 1000, terminal=f"ATM-{i}") for i in range(2)]
+    w.at(31)
+    assert len(w.e.store.all_reversals()) == 2
+    d = w.debit(amount=9000, at=T0 + timedelta(minutes=40)); w.ev(d, "proof", "DISP-ERR E1"); w.at(50); w.at(90)
+    assert w.case(d).status == "awaiting_approval" and len(w.e.store.all_reversals()) == 2
+
+
+def test_supervisor_needed_above_threshold(w):
+    d = w.fail(amount=250000); w.at(31); c = w.case(d)
+    for role in ("agent", "officer"):
+        with pytest.raises(NotAllowed, match="authority"):
+            w.e.approve(c.id, "Ann", role, w.now)
+    w.e.approve(c.id, "Sue", "supervisor", w.now)
+    with pytest.raises(NotAllowed, match="closed"):
+        w.e.approve(c.id, "Sue", "supervisor", w.now)
+
+
+def test_partial_dispense_refunds_only_the_shortfall(w):
+    d = w.debit(); w.ev(d, "switch", "RC=00"); w.ev(d, "proof", "DISP-PARTIAL SHORT 3", amount=20000); w.at(31)
+    c = w.case(d); assert c.status == "awaiting_approval" and c.refund_due == 30000
+    w.e.approve(c.id, "Ann", "officer", w.now)
+    assert w.e.store.all_reversals()[0]["amount"] == 30000
+
+
+def test_hold_and_delivered_never_refund(w):
+    h = w.debit(channel="online", terminal="W"); w.ev(h, "proof", "AUTH HELD, NOT CAPTURED")
+    p = w.debit(channel="pos", terminal="P"); w.ev(p, "switch", "RC=91"); w.ev(p, "proof", "SETTLED TO MERCHANT BATCH 4")
+    w.at(40)
+    assert (w.case(h).type, w.case(h).status) == (HOLD, "monitoring")
+    assert (w.case(p).type, w.case(p).resolution) == (DELIVERED, "proof_sent")
+    with pytest.raises(NotAllowed):
+        w.e.approve(w.case(h).id, "Sue", "supervisor", w.now)
+    assert not w.e.store.all_reversals()
+
+
+def test_other_bank_money_is_claimed_before_refund(w):
+    d = w.fail(channel="atm_other", amount=30000); w.at(60); c = w.case(d)
+    assert c.status == "claim_sent" and c.claim == "sent" and not w.e.store.all_reversals()
+    w.ev(d, "claim", "CLAIM ACCEPTED", 120); w.at(120); w.at(125)
+    assert c.resolution == "reversed_auto"
+
+
+def test_rejected_claim_is_never_refunded(w):
+    d = w.fail(channel="atm_other", amount=30000); w.ev(d, "claim", "CLAIM REJECTED", 60); w.at(60)
+    c = w.case(d); assert c.status == "investigating"
+    with pytest.raises(NotAllowed):
+        w.e.approve(c.id, "Sue", "supervisor", w.now)
+
+
+def test_conflicting_records_go_to_a_person_and_their_finding_settles_it(w):
+    d = w.debit(); w.ev(d, "proof", "DISP-OK 1 NOTES TAKEN"); w.ev(d, "proof", "DISP-ERR E1"); w.at(31); c = w.case(d)
+    assert c.type == UNDETERMINED and c.status == "investigating"
+    w.e.record_check(c.id, "failed", "cash count is over by 500", "Ann", "officer", w.now)
+    w.at(35)
+    assert len(w.e.store.all_reversals()) == 1
+
+
+def test_lost_reference_matches_but_is_not_hard_evidence(w):
+    d = w.debit(); w.ev(d, "switch", "RC=00"); e = w.ev(d, "proof", "DISP-ERR E1", ref=""); w.at(60)
+    c = w.case(d); assert e.match == "probable" and c.type == REAL_FAILURE and c.status == "investigating"
+    w.e.confirm_reading(c.id, e.id, "Ann", "officer", w.now); w.at(65)
+    assert len(w.e.store.all_reversals()) == 1
+
+
+def test_lookalike_payments_are_never_guessed(w):
+    a, b = w.debit(), w.debit(at=T0 + timedelta(seconds=20)); w.ev(a, "proof", "DISP-ERR E1", ref="???"); w.at(60)
+    assert w.e.unmatched and not w.e.evidence[a.id] and not w.e.evidence[b.id] and not w.e.store.all_reversals()
+
+
+def test_duplicate_message_counts_once(w):
+    d = w.debit(); w.ev(d, "proof", "DISP-ERR E1", eid="X"); w.ev(d, "proof", "DISP-ERR E1", eid="X")
+    assert len(w.e.evidence[d.id]) == 1
+
+
+class CertainReader:
+    def read(self, source, raw):
+        return ("CASH_NOT_DISPENSED", 1.0, "llm")
+
+
+@pytest.mark.parametrize("url", URLS)
+def test_ai_certainty_alone_never_moves_money(url):
+    w = World(url, reader=CertainReader()); d = w.debit(amount=1000); w.ev(d, "proof", "strange words"); w.at(31)
+    c = w.case(d); assert c.type == REAL_FAILURE and c.confidence == 1.0 and c.status == "investigating"
+    with pytest.raises(NotAllowed, match="Hard evidence"):
+        w.e.approve(c.id, "Sue", "supervisor", w.now)
+    assert not w.e.store.all_reversals()
+
+
+def test_ai_reading_of_success_does_not_silently_clear_a_payment():
+    class Yes:
+        def read(self, s, r): return ("DELIVERED", 1.0, "llm")
+    w = World(reader=Yes()); d = w.debit(); w.ev(d, "switch", "RC=00"); w.ev(d, "proof", "strange"); w.at(10)
+    assert w.case(d).status == "investigating"
+
+
+def test_card_working_elsewhere_blocks_automatic_refund(w):
+    d = w.fail(); o = w.debit(amount=20000, at=T0 + timedelta(minutes=12), terminal="ATM-2")
+    w.ev(o, "switch", "RC=00"); w.ev(o, "proof", "DISP-OK 1 NOTES TAKEN"); w.at(25); w.at(31)
+    assert w.case(d).status == "awaiting_approval" and w.case(d).flags
+
+
+@pytest.mark.parametrize("mode", ["shadow", "staff_approval"])
+def test_modes_without_automatic_refunds(mode):
+    w = World(mode=mode); d = w.fail(); w.at(60); c = w.case(d)
+    assert c.status == "awaiting_approval" and not w.e.store.all_reversals()
+    if mode == "shadow":
+        assert not w.e.store.get_messages()
+        with pytest.raises(NotAllowed, match="Shadow"):
+            w.e.approve(c.id, "Sue", "supervisor", w.now)
+
+
+def test_switching_to_shadow_stops_a_scheduled_refund(w):
+    d = w.fail(); w.e.rules.mode = "shadow"; w.at(60)
+    assert not w.e.store.all_reversals() and w.case(d).status == "awaiting_approval"
+
+
+def test_silent_failure_can_be_reported_and_needs_a_person(w):
+    d = w.debit(amount=10000); w.ev(d, "switch", "RC=00"); w.ev(d, "proof", "DISP-OK 1 NOTES TAKEN"); w.at(40)
+    c = w.e.customer_report(d.id, "No cash", w.now)
+    assert c.status == "investigating" and w.e.customer_report(d.id, "again", w.now) is c
+    w.e.record_check(c.id, "failed", "cash count over", "Ann", "officer", w.now)
+    assert c.status == "awaiting_approval"
+    w.e.approve(c.id, "Ann", "officer", w.now); assert c.resolution == "reversed_staff"
+
+
+def test_overdue_case_escalates(w):
+    d = w.fail(amount=60000); w.at(8 * 60 + 20)
+    assert w.case(d).escalated
+
+
+def test_priority_favours_the_customer_left_with_least(w):
+    poor = w.fail(amount=90000); rich = w.debit(amount=60000, cust="C2", terminal="Z"); rich.balance_before = 10**7
+    w.ev(rich, "proof", "DISP-ERR E1"); w.at(12)
+    assert w.case(poor).priority > w.case(rich).priority
+
+
+def test_database_refuses_edits_and_second_refund(w):
+    d = w.fail(); w.at(31)
+    for sql in ("UPDATE audit_log SET actor='x'", "DELETE FROM audit_log", "DELETE FROM reversals", "UPDATE reversals SET amount=1"):
+        with pytest.raises(Exception, match="append-only"):
+            with w.e.store.engine.begin() as c:
+                c.execute(text(sql))
+    with pytest.raises(Exception):
+        w.e.store.post_reversal(d.id, "TB-0001", 1, "x", T0, [])
+    assert w.e.store.verify()["ok"]
+
+
+def test_tampering_behind_the_lock_is_detected():
+    w = World(); w.fail(); w.at(31)
+    with w.e.store.engine.begin() as c:
+        c.execute(text("DROP TRIGGER audit_log_update")); c.execute(text("UPDATE audit_log SET actor='x' WHERE seq=2"))
+    assert w.e.store.verify()["broken_at"] == 2
+
+
+def test_refund_and_audit_entry_fail_together(w, monkeypatch):
+    d = w.fail(amount=60000); w.at(31); c = w.case(d); before = w.e.store.verify()["entries"]
+    real = w.e.store.log
+    def boom(at, actor, event, *a, **k):
+        if event == "reversal_posted": raise RuntimeError("disk full")
+        return real(at, actor, event, *a, **k)
+    monkeypatch.setattr(w.e.store, "log", boom)
+    with pytest.raises(RuntimeError):
+        w.e.approve(c.id, "Ann", "officer", w.now)
+    assert not w.e.store.all_reversals() and w.e.store.verify() == {"ok": True, "entries": before, "broken_at": None}
+
+
+def test_unknown_settings_are_refused(tmp_path):
+    p = tmp_path / "r.json"; p.write_text('{"auto_limti": 5}')
+    with pytest.raises(ValueError):
+        BankRules.load(str(p))
+
+
+def test_refused_approval_keeps_the_reason_it_was_not_automatic(w):
+    d = w.fail(amount=250000); w.at(31); c = w.case(d)
+    with pytest.raises(NotAllowed, match="needs a supervisor"):
+        w.e.approve(c.id, "Ann", "officer", w.now)
+    assert "Within the automatic limit" in [k["name"] for k in c.checks if not k["ok"]]
+
+
+def test_priority_rises_while_a_customer_waits(w):
+    d = w.fail(amount=60000); before = w.case(d).priority; w.at(20 * 60)
+    assert w.case(d).priority > before
+
+
+def test_doubtful_claim_is_not_promised_a_refund(w):
+    d = w.debit(); o = w.debit(amount=20000, at=T0 + timedelta(minutes=2), terminal="ATM-2")
+    w.ev(o, "switch", "RC=00"); w.ev(o, "proof", "DISP-OK 1 NOTES TAKEN"); w.at(8); w.ev(d, "proof", "DISP-ERR E1", 9); w.at(9)
+    assert w.case(d).flags and [m["stage"] for m in w.e.store.get_messages()][-1] == "checking"

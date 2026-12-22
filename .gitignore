@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.pytest_cache/
+# Never commit data files: the public repo holds code and synthetic generators only
+data/
+*.db
+*.sqlite
+*.csv
+*.xlsx
+*.parquet

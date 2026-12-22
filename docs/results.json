@@ -1,0 +1,77 @@
+{
+  "seed": 2027,
+  "payments": 3000,
+  "planted_problems": 543,
+  "cases": 569,
+  "detection_pct": {
+    "atm": 96.4,
+    "merchant": 98.6,
+    "transfer": 97.6
+  },
+  "detection_n": {
+    "atm": 196,
+    "merchant": 140,
+    "transfer": 207
+  },
+  "case_type_pct": {
+    "atm": 96.8,
+    "merchant": 94.9,
+    "transfer": 94.6
+  },
+  "case_type_all_pct": 95.5,
+  "first_diagnosis_pct": 94.5,
+  "missed_by_scenario": {
+    "silent_failure": 14
+  },
+  "false_alarm_pct": 1.6,
+  "told_within_1h_pct": 100.0,
+  "median_minutes_to_tell": 12.5,
+  "median_hours_to_refund": 0.6,
+  "assumed_manual_hours": 53.8,
+  "faster_pct": 98.9,
+  "refunds": 304,
+  "automatic_refunds": 230,
+  "wrong_automatic_refunds": 0,
+  "double_refunds": 0,
+  "refunds_backed_and_logged_pct": 100.0,
+  "refunds_on_ai_confidence_alone": 0,
+  "audit": {
+    "ok": true,
+    "entries": 4439,
+    "broken_at": null
+  },
+  "hotspots": [
+    {
+      "kind": "ATM",
+      "name": "GCB-ATM-Kumasi-2",
+      "payments": 29,
+      "failures": 16
+    },
+    {
+      "kind": "Partner",
+      "name": "Wallet operator 2",
+      "payments": 35,
+      "failures": 18
+    }
+  ],
+  "classifier_no_proof_pct": 90.7,
+  "classifier_n": 419,
+  "classifier_calibration": [
+    {
+      "said": 75,
+      "right": 87.9,
+      "n": 91
+    },
+    {
+      "said": 91,
+      "right": 91.5,
+      "n": 328
+    }
+  ],
+  "reader_unseen_wording": "13/13",
+  "case_types": [
+    "real_failure",
+    "temporary_hold",
+    "delivered_unconfirmed"
+  ]
+}

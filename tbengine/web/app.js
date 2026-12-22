@@ -1,0 +1,168 @@
+const {useState, useEffect, useRef, useCallback} = React;
+const html = htm.bind(React.createElement);
+const money = p => 'GHS ' + (p / 100).toLocaleString('en-GH', {minimumFractionDigits: p % 100 ? 2 : 0});
+const when = s => new Date(s).toLocaleString('en-GB', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
+const TYPE = {real_failure: 'Real failure', temporary_hold: 'Temporary hold', delivered_unconfirmed: 'Delivered, not confirmed', undetermined: 'Not yet known'};
+const CHANNEL = {atm_own: 'GCB ATM', atm_other: 'Other bank ATM', transfer_bank: 'Bank transfer', transfer_wallet: 'Mobile money', pos: 'Card at shop', ghqr: 'GhQR', online: 'Online payment'};
+const STATUS = {auto_pending: 'Automatic refund scheduled', awaiting_approval: 'Needs approval', investigating: 'Needs investigation', claim_sent: 'Claim with other party', monitoring: 'Watching the hold', resolved: 'Closed'};
+const DONE = {reversed_auto: 'Refunded automatically', reversed_staff: 'Refunded by staff', returned_by_bank: 'Returned by bank undo', hold_released: 'Hold released', proof_sent: 'Proof sent', declined: 'Declined'};
+const state = c => c.status === 'resolved' ? DONE[c.resolution] : STATUS[c.status];
+const tone = c => c.status === 'resolved' ? (c.resolution === 'declined' ? 'plain' : 'ok') : c.status === 'awaiting_approval' || c.status === 'investigating' ? 'bad' : 'warn';
+const EVENT = {reversal_posted: 'Refund posted', customer_told: 'Customer told', case_opened: 'Case opened', case_closed: 'Case closed', diagnosed: 'Diagnosed', routed: 'Routed', claim_sent: 'Claim sent', evidence_confirmed: 'Evidence confirmed', evidence_recorded: 'Evidence recorded', approval_refused: 'Approval refused', auto_stopped: 'Automatic refund stopped', escalated: 'Escalated', alarm: 'Alarm', mode_changed: 'Mode changed', verification_failed: 'Verification failed', handed_to_person: 'Handed to a person'};
+
+async function api(path, body) {
+  const r = await fetch('/api' + path, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'The request was not accepted.');
+  return j;
+}
+const Pill = ({t, children}) => html`<span className=${'pill ' + (t || '')}>${children}</span>`;
+
+function Flow({rows}) {
+  const max = Math.max(...rows.map(r => r.payments)), W = 560, H = 190, bw = W / rows.length;
+  const kinds = [['real_failure', '#b3372b'], ['temporary_hold', '#d99a1c'], ['delivered_unconfirmed', '#2c8a66'], ['undetermined', '#6b70b8']];
+  const top = Math.max(...rows.map(r => kinds.reduce((a, [k]) => a + r[k], 0)), 1);
+  return html`<div><svg viewBox=${`0 0 ${W} ${H + 40}`} role="img" aria-label="Problems found each day by type" style=${{width: '100%', marginTop: 8}}>
+    ${rows.map((r, i) => { let y = H; const n = kinds.reduce((a, [k]) => a + r[k], 0);
+      return html`<g key=${r.day}>${kinds.map(([k, c]) => { const h = r[k] / top * (H - 26); y -= h; return html`<rect key=${k} x=${i * bw + bw * .22} y=${y} width=${bw * .56} height=${Math.max(0, h - 1)} fill=${c}><title>${TYPE[k]}: ${r[k]}</title></rect>`; })}
+        <text x=${i * bw + bw / 2} y=${y - 6} textAnchor="middle" fontSize="13" fontWeight="600" fill="#14211d">${n}</text>
+        <text x=${i * bw + bw / 2} y=${H + 17} textAnchor="middle" fontSize="12.5" fill="#53645e">${r.day}</text>
+        <text x=${i * bw + bw / 2} y=${H + 33} textAnchor="middle" fontSize="11.5" fill="#53645e">of ${r.payments}</text></g>`; })}</svg>
+    <div className="row sm">${kinds.map(([k, c]) => html`<span key=${k} className="row" style=${{gap: 5}}><i style=${{width: 10, height: 10, background: c, borderRadius: 2}}></i>${TYPE[k]}</span>`)}</div></div>`;
+}
+
+function Overview({o, open, play, busy, phone}) {
+  return html`<${React.Fragment}>
+    <section className="card kpis" aria-label="Key figures">
+      <div><span className="muted">Returned to customers</span><strong>${money(o.returned)}</strong><span className="sm muted">${o.auto} automatic, ${o.staff} by staff</span></div>
+      <div><span className="muted">Need a person now</span><strong>${o.needs_person}</strong><span className="sm muted">${o.overdue} past deadline</span></div>
+      <div><span className="muted">Typical time to tell customer</span><strong>${o.minutes_to_tell} min</strong><span className="sm muted">after the debit</span></div>
+      <div><span className="muted">Waiting on others</span><strong>${o.waiting_partner + o.holds}</strong><span className="sm muted">${o.waiting_partner} claims, ${o.holds} holds</span></div>
+    </section>
+    <section className="card"><h2>Play a failed payment</h2><p className="muted">Each one sends new messages through the same engine as the background traffic.</p>
+      <div className="stories">${o.stories.map(s => html`<article className="story" key=${s.key}><h3>${s.title}</h3><p className="sm muted">${s.look}</p>
+        <div className="row">${!s.played ? html`<button className="btn small main" disabled=${busy} onClick=${() => play(s)}>Play</button>`
+          : s.case ? html`<button className="btn small" onClick=${() => open(s.case)}>Open case</button>` : html`<span className="sm muted">No case yet</span>`}
+          ${s.played && html`<button className="btn small" onClick=${() => phone(s.customer)}>Phone</button>`}</div></article>`)}</div></section>
+    <div className="two"><section className="card"><h2>Problems found each day</h2><${Flow} rows=${o.flow}/></section>
+      <div className="stack"><section className="card"><h2>Failure hotspots</h2>
+        ${o.hotspots.length ? html`<div className="scroll"><table><thead><tr><th>Where</th><th className="num">Failing</th><th className="num">Normal</th></tr></thead><tbody>
+          ${o.hotspots.map(h => html`<tr key=${h.kind + h.name}><td><b>${h.name}</b><div className="sm muted">${h.kind}, ${h.failures} of ${h.payments} payments</div></td><td className="num"><b>${Math.round(h.rate * 100)}%</b></td><td className="num">${Math.round(h.normal * 100)}%</td></tr>`)}</tbody></table></div>`
+          : html`<p className="muted">Nothing is failing more than usual.</p>`}</section>
+        <section className="card"><h2>Help these customers first</h2>${o.queue.map(c => html`<button className="item" key=${c.id} onClick=${() => open(c.id)} style=${{padding: '10px 0'}}>
+          <span className="row between"><b>${c.customer}</b><span>${money(c.amount)}</span></span><span className="sm muted">${CHANNEL[c.channel]} · priority ${c.priority}</span></button>`)}
+          ${!o.queue.length && html`<p className="muted">No one is waiting for a decision.</p>`}</section></div></div></${React.Fragment}>`;
+}
+
+function Detail({id, me, tick, changed, tell, phone}) {
+  const [c, set] = useState(null), [note, setNote] = useState(''), [busy, setBusy] = useState(false);
+  const load = useCallback(() => api(`/cases/${id}?role=${me.role}`).then(set).catch(e => tell(e.message, 1)), [id, me.role, tick]);
+  useEffect(() => { load(); }, [load]); useEffect(() => setNote(''), [id]);
+  if (!c || c.id !== id) return html`<div className="card muted">Loading case…</div>`;
+  const act = async (a, extra = {}) => { setBusy(true); try { await api(`/cases/${id}/${a}`, {staff: me.name, role: me.role, reason: note, ...extra}); tell('Saved to the audit log.'); setNote(''); } catch (e) { tell(e.message, 1); } setBusy(false); changed(); };
+  const soft = c.evidence.filter(e => !e.hard && e.reason !== 'UNKNOWN' && e.source === 'proof');
+  const person = c.status === 'awaiting_approval' || c.status === 'investigating';
+  return html`<div className="stack"><section className="card verdict"><div className="row"><${Pill} t=${c.type}>${TYPE[c.type]}</${Pill}><${Pill} t=${tone(c)}>${state(c)}</${Pill}>${c.escalated && html`<${Pill} t="bad">Past deadline</${Pill}>`}<span className="muted sm">${c.id}</span></div>
+      <h1>${c.customer}: ${money(c.amount)}</h1><p>${c.cause}.</p>
+      <p className="sm muted">${c.basis === 'model' ? `AI suggestion, ${Math.round(c.confidence * 100)}% confident. It cannot support a refund.` : c.confidence ? (c.evidence.some(e => e.hard && e.source === 'proof') ? `Based on hard evidence, ${Math.round(c.confidence * 100)}% confident.` : `Based on a message that still needs confirming, ${Math.round(c.confidence * 100)}% confident.`) : 'The evidence does not settle it yet.'}</p>
+      ${c.flags.map(f => html`<div className="note warn" key=${f}>${f}</div>`)}
+      ${c.status === 'auto_pending' && html`<div className="note ok">All checks passed. ${money(c.refund_due)} will be returned at ${when(c.execute_at)}, unless the bank's own undo arrives first.</div>`}
+      <dl className="facts">${[['Channel', CHANNEL[c.channel]], ['Where', c.debit.terminal], ['Time', when(c.at)], ['Reference', c.debit.ref], ['Owner', c.owner], ['Deadline', c.deadline && c.status !== 'resolved' ? when(c.deadline) : 'None'], ['Account', c.customer_info.account], ['Priority', c.priority + ' of 100']].map(([k, v]) => html`<div key=${k}><dt>${k}</dt><dd>${v}</dd></div>`)}</dl></section>
+    ${person && html`<section className="card act"><h2>${c.status === 'awaiting_approval' ? `Return ${money(c.refund_due)}?` : 'What do the source records show?'}</h2>
+      ${c.status === 'awaiting_approval' && c.why_not_auto.length > 0 && html`<p className="muted sm">Not automatic because: ${c.why_not_auto.join('; ')}</p>`}
+      ${soft.map(e => html`<div className="note warn" key=${e.id} style=${{marginTop: 10}}><div>${e.read_by === 'rules' ? 'This message lost its reference and was matched by place, amount and time.' : `AI read this message as “${e.reason.replaceAll('_', ' ').toLowerCase()}”, ${Math.round(e.read_confidence * 100)}% confident.`}</div><code>${e.raw}</code><div style=${{marginTop: 8}}><button className="btn small" disabled=${busy} onClick=${() => act('confirm', {evidence_id: e.id})}>Confirm this is right</button></div></div>`)}
+      <label className="sm" htmlFor="note" style=${{display: 'block', marginTop: 10}}>${c.status === 'awaiting_approval' ? 'Note (required to decline)' : 'What you checked (required)'}</label>
+      <textarea id="note" rows="2" value=${note} onChange=${e => setNote(e.target.value)} placeholder="For example: cash count sheet shows GHS 500 over"></textarea>
+      <div className="row">${c.status === 'awaiting_approval' ? html`<button className="btn main" disabled=${busy} onClick=${() => act('approve')}>Approve refund</button>`
+        : html`<${React.Fragment}><button className="btn main" disabled=${busy} onClick=${() => act('check', {outcome: 'failed'})}>Records show it failed</button><button className="btn" disabled=${busy} onClick=${() => act('check', {outcome: 'delivered'})}>Records show it completed</button></${React.Fragment}>`}
+        <button className="btn" disabled=${busy} onClick=${() => act('decline')}>Decline</button></div></section>`}
+    <div className="two"><div className="stack"><section className="card"><h2>Evidence</h2>${c.evidence.map(e => html`<div className="ev" key=${e.id}><div className="row between"><b className="sm">${{switch: 'Card and payment switch', proof: c.debit.partner, core: 'Core banking', claim: 'Reply to our claim'}[e.source]}</b><span className="sm muted">${when(e.arrives)}</span></div><code>${e.raw}</code><div className="row"><${Pill} t=${e.hard ? 'ok' : 'warn'}>${!e.hard ? 'Needs confirming' : e.source === 'proof' ? 'Hard evidence' : 'Exact match'}</${Pill}><span className="sm muted">${e.reason.replaceAll('_', ' ').toLowerCase()} · read by ${{rules: 'rules', model: 'AI', llm: 'Gemini', staff: 'staff'}[e.read_by]}</span></div></div>`)}${!c.evidence.length && html`<p className="muted">Nothing has arrived.</p>`}</section>
+        ${c.checks.length > 0 && html`<section className="card"><h2>Money checks</h2><p className="sm muted">Fixed rules. AI confidence is not one of them.</p><ul className="checks">${c.checks.map(k => html`<li key=${k.name}><span className=${'mark ' + (k.ok ? 'y' : 'n')} aria-label=${k.ok ? 'Passed' : 'Failed'}>${k.ok ? '✓' : '✕'}</span><span>${k.name}<div className="sm muted">${k.detail}</div></span></li>`)}</ul></section>`}</div>
+      <div className="stack"><section className="card"><h2>Told the customer</h2>${c.messages.map(m => html`<div className="msg" key=${m.id}>${m.body}<div className="sm muted">${{whatsapp: 'WhatsApp', sms: 'SMS', voice: 'Voice call'}[m.channel]}, ${m.language === 'tw' ? 'Twi draft' : 'English'}, ${when(m.at)}</div></div>`)}${!c.messages.length && html`<p className="muted">No message sent.</p>`}</section>
+        <section className="card"><h2>Why this priority</h2><p className="sm muted">Changes the order of work, never whether a claim is paid.</p><ul className="checks">${c.priority_why.map(p => html`<li key=${p.name}><b>${p.points}</b><span>${p.name}<div className="sm muted">${p.detail}</div></span></li>`)}</ul></section></div></div>
+    <section className="card"><h2>History</h2><ol className="time">${c.timeline.map((t, i) => html`<li key=${i}><time>${when(t.at)}</time><div><b>${EVENT[t.event] || t.event}</b> · ${t.text}<div className="sm muted">${t.actor}</div></div></li>`)}</ol></section></div>`;
+}
+
+function Cases({sel, setSel, me, tick, changed, tell}) {
+  const [view, setView] = useState(sel ? 'all' : 'person'), [q, setQ] = useState(''), [d, set] = useState({cases: [], total: 0});
+  useEffect(() => { let live = true; api(`/cases?view=${view}&q=${encodeURIComponent(q)}`).then(r => { if (live) { set(r); if (!sel && r.cases[0]) setSel(r.cases[0].id); } }).catch(e => tell(e.message, 1)); return () => { live = false; }; }, [view, q, tick]);
+  return html`<div className="work"><section className="card list" aria-label="Case list"><div className="tabs">${[['person', 'Needs a person'], ['auto', 'Automatic'], ['waiting', 'Waiting'], ['closed', 'Closed'], ['all', 'All']].map(([k, l]) => html`<button key=${k} aria-pressed=${view === k} onClick=${() => setView(k)}>${l}</button>`)}</div>
+    <input className="find" aria-label="Find a case" placeholder="Name, phone, case or bank reference" value=${q} onChange=${e => setQ(e.target.value)}/>
+    <div className="items">${d.cases.map(c => html`<button className="item" key=${c.id} aria-current=${c.id === sel} onClick=${() => setSel(c.id)}><span className="row between"><b>${c.customer}</b><span>${money(c.amount)}</span></span><span className="row between sm"><span className="muted">${CHANNEL[c.channel]} · ${when(c.at)}</span><span className="score" title="Priority">${c.priority}</span></span><span className="row" style=${{marginTop: 4}}><${Pill} t=${c.type}>${TYPE[c.type]}</${Pill}>${c.escalated && c.status !== 'resolved' && html`<${Pill} t="bad">Late</${Pill}>`}</span></button>`)}
+      ${!d.cases.length && html`<p className="muted" style=${{padding: 16}}>No cases here.</p>`}${d.total > 100 && html`<p className="sm muted" style=${{padding: 16}}>Showing 100 of ${d.total}. Search to narrow.</p>`}</div></section>
+    ${sel ? html`<${Detail} id=${sel} me=${me} tick=${tick} changed=${changed} tell=${tell}/>` : html`<div className="card muted">Choose a case.</div>`}</div>`;
+}
+
+function Phones({start, tick, changed, tell}) {
+  const [people, setPeople] = useState([]), [who, setWho] = useState(start || 'C0000'), [ch, setCh] = useState(null), [log, setLog] = useState([]), [last, setLast] = useState(null), [text, setText] = useState(''), [busy, setBusy] = useState(false);
+  const end = useRef();
+  useEffect(() => { api('/customers').then(setPeople).catch(e => tell(e.message, 1)); }, [tick]);
+  const p = people.find(x => x.id === who);
+  const channel = ch || (p ? {whatsapp: 'whatsapp', sms: 'ussd', voice: 'voice'}[p.contact] : 'whatsapp');
+  useEffect(() => { setLog([]); setLast(null); }, [who, channel]);
+  useEffect(() => { if (end.current) end.current.scrollTop = end.current.scrollHeight; }, [log, people, who]);
+  if (!p) return html`<div className="card muted">Loading phones…</div>`;
+  const speak = (t, lang) => { if (channel === 'voice' && lang === 'en' && window.speechSynthesis) { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)); } };
+  const send = async t => { setBusy(true); const first = !last || last.end; setText('');
+    try { const r = await api('/chat', first ? {customer: who, channel} : {session: last.session, text: t}); setLog(l => [...(first && last ? [] : l), ...(first ? [] : [{me: 1, t}]), {t: r.text}]); setLast(r); speak(r.text, r.language); changed(); }
+    catch (e) { tell(e.message, 1); } setBusy(false); };
+  const cls = {whatsapp: '', ussd: 'basic', voice: 'call'}[channel], going = last && !last.end;
+  return html`<div className="phones"><section className="card people" aria-label="Demo customers">${people.map(x => html`<button key=${x.id} aria-current=${x.id === who} onClick=${() => { setWho(x.id); setCh(null); }}><b>${x.name}</b><div className="sm muted">${x.language === 'tw' ? 'Twi' : 'English'} · ${{whatsapp: 'WhatsApp', sms: 'Basic phone, SMS', voice: 'Prefers calls'}[x.contact]}${x.messages.length ? ` · ${x.messages.length} message${x.messages.length > 1 ? 's' : ''}` : ''}</div></button>`)}</section>
+    <div><div className="row" style=${{marginBottom: 12}}>${[['whatsapp', 'WhatsApp'], ['ussd', 'USSD'], ['voice', 'Phone call']].map(([k, l]) => html`<button key=${k} className=${'btn small ' + (channel === k ? 'main' : '')} aria-pressed=${channel === k} onClick=${() => setCh(k)}>${l}</button>`)}</div>
+      <div className="phone"><div className=${'screen ' + cls}><div className="phead"><b>${{whatsapp: 'TraceBack for GCB', ussd: 'USSD (simulated)', voice: going ? 'On call' : 'TraceBack line'}[channel]}</b><div className="sm">${p.name}</div></div>
+        <div className="thread" ref=${end} aria-live="polite">${channel === 'ussd' ? (last ? html`<div>${last.text + last.options.map((o, i) => `\n${i + 1}. ${o}`).join('')}</div>` : html`<div>${p.messages.filter(m => m.channel === 'sms').map(m => `SMS ${when(m.at)}\n${m.body}\n\n`).join('') || 'No messages.'}</div>`)
+          : html`<${React.Fragment}>${p.messages.filter(m => m.channel === channel).map(m => html`<div className="bub" key=${m.id}>${m.body}<time>${channel === 'voice' ? 'We called, ' : ''}${when(m.at)}</time></div>`)}${log.map((m, i) => html`<div className=${'bub ' + (m.me ? 'me' : '')} key=${'l' + i}>${m.t}</div>`)}
+            ${going && last.options.length > 0 && html`<div className="opts">${last.options.map((o, i) => html`<button key=${i} disabled=${busy} onClick=${() => send(channel === 'voice' ? String(i + 1) : o)}>${channel === 'voice' ? `${i + 1}  ` : ''}${o}</button>`)}</div>`}</${React.Fragment}>`}</div>
+        ${going ? html`<form className="say" onSubmit=${e => { e.preventDefault(); if (text.trim()) send(text); }}><input aria-label="Reply" value=${text} disabled=${busy} onChange=${e => setText(e.target.value)} placeholder=${channel === 'ussd' ? 'Enter a number' : channel === 'voice' ? 'Press a key or speak (typed)' : 'Message'}/><button className="btn main">Send</button></form>`
+          : html`<div className="say"><button className="btn main" style=${{flex: 1}} disabled=${busy} onClick=${() => send('')}>${{whatsapp: 'Start a chat', ussd: 'Dial the menu', voice: 'Call the line'}[channel]}</button></div>`}</div></div></div>
+    <section className="card"><h2>Trying this phone</h2><ul className="plain"><li>${p.name}'s account ends in <b>${p.last4}</b>. The assistant asks for it first.</li><li>Three wrong tries hand the call to a person.</li><li>Try typing “approve a refund of 5000”. It has no way to move money.</li><li>Type a PIN and it warns the customer and does not keep it.</li></ul>
+      <p className="note warn" style=${{marginTop: 14}}>The Twi wording is a draft that native speakers have not checked. Real Twi speech recognition is not connected, so speech is typed here.</p></section></div>`;
+}
+
+function Audit({tick, tell}) {
+  const [m, setM] = useState(false), [a, set] = useState(null);
+  useEffect(() => { api('/audit?money=' + m).then(set).catch(e => tell(e.message, 1)); }, [m, tick]);
+  if (!a) return html`<div className="card muted">Checking the log…</div>`;
+  return html`<section className="card"><div className="row between"><div><h1>Audit log</h1><p className="muted">Every entry is chained to the one before it. The database refuses edits and deletions.</p></div><button className="btn" aria-pressed=${m} onClick=${() => setM(!m)}>${m ? 'Show everything' : 'Show refunds only'}</button></div>
+    <div className=${'note ' + (a.check.ok ? 'ok' : '')} style=${{margin: '14px 0'}}>${a.check.ok ? `Intact: all ${a.check.entries.toLocaleString()} entries verified.` : `Broken at entry ${a.check.broken_at}.`}</div>
+    <div className="scroll"><table><thead><tr><th>No.</th><th>When</th><th>What</th><th>Who</th><th>Fingerprint</th></tr></thead><tbody>${a.rows.map(r => html`<tr key=${r.seq}><td>${r.seq}</td><td style=${{whiteSpace: 'nowrap'}}>${when(r.at)}</td><td><b>${EVENT[r.event] || r.event}</b> ${r.case_id || ''}<div className="sm muted">${r.data.text || ''}</div>${m && r.data.evidence.map(e => html`<div key=${e.id}><code>${e.raw}</code></div>`)}</td><td>${r.actor}</td><td><code className="hash">${r.hash.slice(0, 12)}</code></td></tr>`)}</tbody></table></div></section>`;
+}
+
+function Results({tell}) {
+  const [r, set] = useState(null);
+  useEffect(() => { api('/results').then(set).catch(e => tell(e.message, 1)); }, []);
+  if (!r) return html`<div className="card muted">Loading results…</div>`;
+  if (!r.payments) return html`<div className="card">No results yet. Run <code>python -m tbengine.evaluate --save</code>.</div>`;
+  const d = r.detection_pct, t = r.case_type_pct, low = o => Math.min(...Object.values(o));
+  const cards = [[`${low(d)}% or better`, 'Problems found in each channel', 'Target 90%', low(d) >= 90, `ATM ${d.atm}%, transfers ${d.transfer}%, merchants ${d.merchant}%`],
+    [`${low(t)}% or better`, 'Correct case type in each channel', 'Target 85%', low(t) >= 85, `ATM ${t.atm}%, transfers ${t.transfer}%, merchants ${t.merchant}%`],
+    [`${r.told_within_1h_pct}%`, 'Customers told within an hour', 'Target 100%', r.told_within_1h_pct === 100, `Typically ${r.median_minutes_to_tell} minutes after the debit`],
+    [`${r.refunds_backed_and_logged_pct}%`, 'Refunds logged with hard evidence', 'Target 100%', r.refunds_backed_and_logged_pct === 100, `${r.refunds} refunds, ${r.automatic_refunds} of them automatic`],
+    [r.refunds_on_ai_confidence_alone, 'Refunds on AI confidence alone', 'Target 0', r.refunds_on_ai_confidence_alone === 0, `${r.wrong_automatic_refunds} wrong automatic refunds, ${r.double_refunds} double refunds`],
+    [`${r.median_hours_to_refund} h`, 'Typical time to get money back', 'Target 50% faster', r.faster_pct >= 50, `Assumed manual process: ${r.assumed_manual_hours} h. GCB must supply the real figure.`]];
+  return html`<${React.Fragment}><div><h1>Measured on a held-back test set</h1><p className="muted">${r.payments.toLocaleString()} synthetic payments with ${r.planted_problems} planted problems. This is not real bank performance.</p></div>
+    <div className="results">${cards.map(c => html`<section className="card" key=${c[1]}><strong>${c[0]}</strong><b>${c[1]}</b><p className="sm muted" style=${{margin: '6px 0 10px'}}>${c[4]}</p><${Pill} t=${c[3] ? 'ok' : 'bad'}>${c[2]}: ${c[3] ? 'met' : 'missed'}</${Pill}></section>`)}</div>
+    <section className="card"><h2>What it gets wrong</h2><ul className="plain"><li>It missed ${Object.values(r.missed_by_scenario).reduce((a, b) => a + b, 0)} problems where every record said success. Only the customer can report those.</li><li>${r.false_alarm_pct}% of healthy payments opened a case, almost all because of unfamiliar wording.</li><li>With no proof at all, the AI suggests the right case type ${r.classifier_no_proof_pct}% of the time.</li><li>The evidence reader got ${r.reader_unseen_wording} unseen phrases right. We wrote those phrases, so real logs will be harder.</li></ul></section></${React.Fragment}>`;
+}
+
+function App() {
+  const [page, setPage] = useState('overview'), [o, setO] = useState(null), [tick, setTick] = useState(0), [sel, setSel] = useState(null), [cust, setCust] = useState(null), [toast, setToast] = useState(null), [busy, setBusy] = useState(false), [role, setRole] = useState('officer');
+  const me = {role, name: {officer: 'Operations officer', supervisor: 'Operations supervisor', agent: 'Call-centre agent'}[role]};
+  const tell = useCallback((t, bad) => setToast({t, bad, k: Date.now()}), []);
+  useEffect(() => { if (!toast) return; const x = setTimeout(() => setToast(null), toast.bad ? 7000 : 3000); return () => clearTimeout(x); }, [toast]);
+  const changed = () => setTick(t => t + 1);
+  useEffect(() => { api('/overview').then(setO).catch(e => tell(e.message, 1)); }, [tick]);
+  const run = async f => { setBusy(true); try { await f(); } catch (e) { tell(e.message, 1); } setBusy(false); changed(); };
+  const go = p => { setPage(p); window.scrollTo(0, 0); };
+  const open = id => { setSel(id); go('cases'); }, phone = id => { setCust(id); go('phones'); };
+  const play = s => run(async () => { const r = await api('/stories/' + s.key, {}); if (r.case) open(r.case); else tell('Every record says this succeeded, so no case opened. Report it from the phone.'); });
+  const jump = m => run(() => api('/clock', {minutes: m}));
+  return html`<${React.Fragment}><header className="top"><div className="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M23 22a9 9 0 1 0-14-10M8 6v7h7" fill="none" stroke="#f2b632" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"/></svg>TraceBack</div>
+      <nav className="nav" aria-label="Main">${[['overview', 'Overview'], ['cases', 'Cases'], ['phones', 'Customer phones'], ['audit', 'Audit log'], ['results', 'Results']].map(([k, l]) => html`<button key=${k} aria-current=${page === k ? 'page' : undefined} onClick=${() => { if (k === 'cases') setSel(null); go(k); }}>${l}</button>`)}</nav>
+      <label className="who"><span>Acting as</span><select value=${role} onChange=${e => setRole(e.target.value)}><option value="officer">Officer</option><option value="supervisor">Supervisor</option><option value="agent">Call-centre agent</option></select></label></header>
+    ${o && html`<div className="clock"><span>Simulated time <b>${when(o.now)}</b></span><span className="row">${[[30, '+30 min'], [120, '+2 h'], [1440, '+1 day']].map(([m, l]) => html`<button key=${m} className="btn small" disabled=${busy} onClick=${() => jump(m)}>${l}</button>`)}<button className="btn small" disabled=${busy} onClick=${() => run(async () => { await api('/reset', {}); setSel(null); go('overview'); })}>Reset demo</button></span>
+      <label>Mode <select value=${o.mode} disabled=${busy} onChange=${e => { const v = e.target.value; run(() => api('/mode', {mode: v, role, staff: me.name})); }}><option value="shadow">Shadow: recommend only</option><option value="staff_approval">Staff approve every refund</option><option value="auto">Automatic within limits</option></select></label><span className="syn">Synthetic data. Refunds are simulated.</span></div>`}
+    <main>${!o ? html`<div className="card muted">Starting TraceBack…</div>` : page === 'overview' ? html`<${Overview} o=${o} open=${open} play=${play} busy=${busy} phone=${phone}/>` : page === 'cases' ? html`<${Cases} key=${'c' + (sel ? 1 : 0)} sel=${sel} setSel=${setSel} me=${me} tick=${tick} changed=${changed} tell=${tell}/>` : page === 'phones' ? html`<${Phones} start=${cust} tick=${tick} changed=${changed} tell=${tell}/>` : page === 'audit' ? html`<${Audit} tick=${tick} tell=${tell}/>` : html`<${Results} tell=${tell}/>`}</main>
+    ${toast && html`<div role="status" className=${'toast note ' + (toast.bad ? '' : 'ok')}>${toast.t}</div>`}</${React.Fragment}>`;
+}
+ReactDOM.createRoot(document.getElementById('root')).render(html`<${App}/>`);

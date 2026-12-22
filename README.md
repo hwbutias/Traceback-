@@ -1,1 +1,57 @@
-# Traceback-
+# TraceBack
+
+TraceBack finds payments where the customer was debited but nothing arrived. It works out what happened, refunds the clear cases safely, sends the rest to one owner with the evidence, and tells the customer before they ask.
+
+It is a prototype for GCB, built for the ATF AI Challenge. **All data is synthetic and all refunds are simulated.** It is not connected to any bank, GhIPSS or telecom system.
+
+## Run it
+
+Needs Python 3.11 or newer.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn tbengine.app:app
+```
+
+Open http://localhost:8000. On **Overview**, play any of the eight failed payments, then move the clock forward to see what happens next.
+
+| Option | Setting |
+|---|---|
+| PostgreSQL instead of in-memory SQLite | `DATABASE_URL=postgresql+psycopg://user@host/db`. **Use an empty database: TraceBack's tables are dropped at every start.** |
+| Different limits and deadlines | `BANK_RULES=rules.json`, with any field from `tbengine/config.py` |
+| Gemini reads unfamiliar log wording | `GEMINI_API_KEY` and `GEMINI_MODEL`. Without them a small local model does it. |
+
+## Test and measure
+
+```bash
+pytest                                  # add TEST_PG_URL=... to run the engine tests on PostgreSQL too
+python -m tbengine.evaluate --save      # rewrites docs/results.json, shown on the Results page
+```
+
+## How it works
+
+| Part | File | What it does |
+|---|---|---|
+| Matching, diagnosis, routing, money checks | `engine.py` | Rules only. Decides everything about money. |
+| Limits, deadlines, owners | `config.py` | Placeholders for GCB to replace |
+| Known message formats | `codes.py` | Maps them to standard reason codes |
+| AI | `ai.py` | Reads unfamiliar wording; suggests a case type when no proof exists |
+| Hotspots | `hotspots.py` | Finds ATMs, partners and hours failing more than normal |
+| Customer assistant | `assistant.py`, `messages.py` | WhatsApp, USSD and phone, English and draft Twi |
+| Records | `store.py` | Tamper-evident audit log; one refund per debit, enforced by the database |
+| Synthetic world | `generator.py`, `simulator.py` | Customers, payments, planted failures, simulated staff and partners |
+| Dashboard | `app.py`, `web/` | FastAPI and React, with no build step |
+
+See [failure types and ownership](docs/failure-types.md) and [safety and AI guardrails](docs/safety.md).
+
+## Known limits
+
+- There is no login. The role is picked on screen, so do not put this on real data.
+- Open cases live in memory and the demo world is rebuilt at start-up.
+- The Twi has not been checked by native speakers.
+- WhatsApp, SMS, USSD and calls are simulated. Speech recognition is not connected.
+- The Gemini adapter is tested against fake replies only, never the live service.
+- Message formats, failure rates, limits and the manual-process baseline are our assumptions.
+
+Licensed under Apache 2.0. `tbengine/web/vendor` contains React and ReactDOM (MIT) and htm (Apache 2.0).
