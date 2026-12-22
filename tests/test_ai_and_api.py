@@ -619,3 +619,8 @@ def test_calling_in_reads_out_every_choice_and_switches_language():
         if len(path) < 4 and r["text"] not in seen:
             seen.add(r["text"]); todo += [(*path, str(i)) for i in range(1, len(r["options"]) + 1)]
     assert chat("C0007", "9934", "whatsapp")["clips"] == []
+
+
+def test_the_browser_may_play_the_clips_and_the_server_has_them():
+    r = c.get("/web/twi/" + sorted(__import__("tbengine.speak", fromlist=["x"]).CLIPS)[0]); assert r.status_code == 200 and r.headers["content-type"].startswith("audio/")
+    assert "media-src 'self' blob: data:" in c.get("/").headers["content-security-policy"]

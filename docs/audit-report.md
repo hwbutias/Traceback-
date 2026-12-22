@@ -24,7 +24,7 @@ These are results on data we made, not bank performance.
 | Missing | Why | Needed for the MVP? |
 |---|---|---|
 | Real SMS, WhatsApp, USSD and phone connections | Need GCB, the networks and approvals | No. Simulated and labelled |
-| Spoken Twi on calls | Being built separately | Useful, not essential |
+| Twi voice checked by a person | The spoken calls work, but a computer made the voice. It leaves out amounts and times with 50, 90 or 4 o'clock | Yes, before showing it as finished |
 | Tests with real people | Needs 10–15 customers and 5–8 bank staff | Yes, for the evidence we promised |
 | Twi checked by a fluent speaker | Needs a reviewer | Yes, before showing it as finished |
 | One login per staff member | The demo uses three shared role accounts | No. A real bank must have it |
@@ -49,6 +49,8 @@ These are results on data we made, not bank performance.
 | 12 | Medium | A slow reply from Gemini could freeze a story for up to 9 seconds | Found on the live site while Google was busy | Waits 2.5 seconds at most, then uses our own reader |
 
 Bugs 3 and 11 were found and fixed earlier the same day.
+
+**Review of the spoken Twi calls, before they went live:** a sound clip that failed to load was skipped, so "twenty-five" could be heard as "five", and a call could stop partway. Now every clip loads before the first word, or nothing plays and the screen says so. Checked in a browser with a clip blocked. Not checked on a real iPhone.
 
 ## 4. Screens and ease of use
 
@@ -83,7 +85,7 @@ Checked at phone (390), tablet (820) and desktop (1366) widths, with an automati
 | 1 | Sign in once on the live site to confirm the staff passwords | Team |
 | 2 | Tests with customers and bank staff, then fix what confuses them | Team |
 | 3 | Check the Twi wording | Fluent speaker |
-| 4 | Review and add spoken Twi calls | Us |
+| 4 | Listen to every Twi clip and record 50, 90 and 4 o'clock | Fluent speaker |
 | 5 | Replace our placeholder limits, owners and manual times | GCB |
 | 6 | Demo video and slides from the finished product | Team |
 
@@ -91,7 +93,7 @@ Checked at phone (390), tablet (820) and desktop (1366) widths, with an automati
 
 | Test | Result |
 |---|---|
-| Automatic tests, SQLite | 115 of 115 passed |
+| Automatic tests, SQLite | 115 of 115 passed. 121 of 121 with the Twi calls |
 | Automatic tests, SQLite and PostgreSQL 16 | 161 of 161 passed, before fix 12 |
 | Evaluation repeated | Same detection and refund figures. The log has 24 more entries because overdue holds now alert staff |
 | Browser: 12 stories as visitor and as staff, 11 phones, 3 staff accounts | No page errors |

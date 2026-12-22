@@ -137,15 +137,31 @@ function Cases({sel, setSel, me, tick, changed, tell, signIn}) {
 }
 
 // Reads aloud: recorded clips for Twi, the browser's own voice for English.
-let playing = null;
-function quiet() { if (playing) { playing.pause(); playing.onended = playing.onerror = null; playing = null; } if (window.speechSynthesis) speechSynthesis.cancel(); }
-function aloud(text, lang, clips, options) {
+// One player for every clip: phones only allow sound that a tap started, so wake() runs inside the tap.
+const player = new Audio(), SILENCE = 'data:audio/wav;base64,' + btoa(atob('UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAAA=') + '\x80'.repeat(800));
+let turn = 0;
+function quiet() { turn++; player.onended = player.onerror = null; player.pause(); if (window.speechSynthesis) speechSynthesis.cancel(); }
+function wake() { quiet(); player.src = SILENCE; player.play().catch(() => {}); }
+// Loads every clip before the first word. A missing clip must never be skipped: "aduonu enum" (25) would be heard as "enum" (5).
+async function twi(files, failed) {
+  const mine = turn, urls = [], stop = t => { urls.forEach(u => URL.revokeObjectURL(u)); if (t && mine === turn) { quiet(); failed(t); } };
+  const lost = 'The voice could not play. Read the message, or tap to hear it again.';
+  try {
+    if (!files.length) throw 0;
+    const got = await Promise.all(files.map(async f => { const r = await fetch('/web/twi/' + f, {signal: AbortSignal.timeout(15000)}); if (!r.ok) throw 0; return r.blob(); }));
+    if (mine !== turn) return;
+    got.forEach(b => urls.push(URL.createObjectURL(b)));
+  } catch { return stop(lost); }
+  const next = i => {
+    if (mine !== turn || i === urls.length) return stop();
+    player.onended = () => next(i + 1); player.onerror = () => stop(lost);
+    player.src = urls[i]; player.play().catch(() => stop(lost));
+  };
+  next(0);
+}
+function aloud(text, lang, clips, options, failed) {
+  if (lang === 'tw') { wake(); return twi(clips || [], failed); }
   quiet();
-  if (lang === 'tw') {
-    const all = (clips || []).map(f => { const a = new Audio('/web/twi/' + f); a.preload = 'auto'; return a; });
-    const next = i => { playing = all[i] || null; if (!playing) return; playing.onended = playing.onerror = () => next(i + 1); playing.play().catch(() => { playing = null; }); };
-    return next(0);
-  }
   if (!window.speechSynthesis) return;
   const menu = (options || []).map((o, i) => ` ${o.replace(' · ', ', ')}, press ${i + 1}.`).join('') + (options && options.length ? ' To hear this again, press 8.' : '');
   const u = new SpeechSynthesisUtterance((text + menu).replace(/GHS ([\d,.]*\d)/g, '$1 cedis').replace(/ ?Ref TB-\d+\./g, '')); u.lang = 'en-GB'; u.rate = .95; speechSynthesis.speak(u);
@@ -233,9 +249,9 @@ function Phones({start, tick, changed, tell}) {
   useEffect(() => { setLog([]); setLast(null); return quiet; }, [who, channel]);
   useEffect(() => { if (end.current) end.current.scrollTop = end.current.scrollHeight; }, [log, people, who]);
   if (!p) return html`<div className="card muted">Loading phones…</div>`;
-  const listen = m => html`<button type="button" className="btn small listen" onClick=${() => aloud(m.body, m.language, m.clips)}>Listen</button>`;
-  const hear = r => { if (channel === 'voice') aloud(r.text, r.language, r.clips, r.options); };
-  const send = async (t, shown, debit, answer) => { setBusy(true); const first = !last || last.end; setText('');
+  const listen = m => html`<button type="button" className="btn small listen" onClick=${() => aloud(m.body, m.language, m.clips, [], t => tell(t, 1))}>Listen</button>`;
+  const hear = r => { if (channel === 'voice') aloud(r.text, r.language, r.clips, r.options, t => tell(t, 1)); };
+  const send = async (t, shown, debit, answer) => { setBusy(true); const first = !last || last.end; setText(''); if (channel === 'voice') wake();
     try { const r = await api('/chat', first ? {customer: who, channel, debit: debit || '', answer: answer || 0} : {session: last.session, text: t}); setLog(l => [...(first && last ? [] : l), ...(first ? [] : [{me: 1, t: shown || t}]), {t: r.text}]); setLast(r); hear(r); changed(); }
     catch (e) { tell(e.message, 1); } setBusy(false); };
   const cls = {whatsapp: '', app: 'app', ussd: 'basic', voice: 'call'}[channel], going = last && !last.end, call = channel === 'voice' && !last && p.messages.filter(m => m.channel === 'voice').pop();
