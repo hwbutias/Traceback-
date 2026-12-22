@@ -543,3 +543,16 @@ def test_an_alarm_is_reviewed_through_the_api():
     assert as_["officer"].post(f"/api/cases/{cid}/review", json={"reason": "seen"}).status_code == 409
     assert as_["supervisor"].post(f"/api/cases/{cid}/review", json={"reason": "One credit only"}).status_code == 200
     assert as_["agent"].get("/api/overview").json()["alarms"] == 0
+
+
+def test_slow_gemini_cannot_hold_up_the_case_engine(monkeypatch):
+    clock, asked = [100.0], []
+    monkeypatch.setattr("tbengine.ai.time.monotonic", lambda: clock[0])
+    def handle(req):
+        asked.append(req.extensions["timeout"]["read"]); clock[0] += asked[-1]
+        raise httpx.ReadTimeout("slow")
+    r = GeminiReader(LocalReader(), "k", "one, two", httpx.Client(transport=httpx.MockTransport(handle)))
+    for i in range(20):
+        assert r.read("proof", f"wallet barred, value not loaded {i}")[2] == "model"
+    assert clock[0] - 100 <= 2.5
+    clock[0] += 60; r.read("proof", "wallet barred again"); assert len(asked) == 2      # tried again later
