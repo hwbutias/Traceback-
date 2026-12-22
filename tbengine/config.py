@@ -1,13 +1,30 @@
 """Every limit, window and deadline GCB may want to change lives here.
 
-These defaults are the team's placeholders, NOT GCB or Bank of Ghana policy.
+`refund_within` follows Bank of Ghana's published guideline where one exists (see BOG).
+Everything else is the team's placeholder, NOT GCB policy. Sources: docs/ghana-rules.md.
 """
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field, fields
+from datetime import datetime, timedelta
 
 MODES = ("shadow", "staff_approval", "auto")
+UNITS = ("hours", "days", "working days")
+GUIDELINE = "Bank of Ghana, Guideline on Operations of Electronic Payment Channels"
+# Channels whose default refund limit comes from Bank of Ghana, with the paragraph.
+BOG = {"atm_own": ((24, "hours"), "1.3(g)"), "atm_other": ((5, "working days"), "1.3(g)"),
+       "pos": ((7, "days"), "2.7(3)"), "online": ((7, "days"), "web issuer duty (h)")}
+
+
+def add_time(at: datetime, amount: int, unit: str) -> datetime:
+    """Working days are Monday to Friday. Public holidays are NOT skipped, so our date is never too late."""
+    if unit != "working days":
+        return at + timedelta(**{unit: amount})
+    while amount:
+        at += timedelta(days=1)
+        amount -= at.weekday() < 5
+    return at
 
 
 @dataclass
@@ -28,6 +45,12 @@ class BankRules:
     deadline_hours: dict = field(default_factory=lambda: {
         "auto_reverse": 2, "approve_refund": 8, "claim": 72, "monitor_hold": 72,
         "investigate": 24})
+    refund_within: dict = field(default_factory=lambda: {
+        **{ch: list(limit) for ch, (limit, _) in BOG.items()},
+        # No published limit found for these, so they are our own target.
+        "transfer_bank": [7, "days"], "transfer_wallet": [7, "days"], "ghqr": [7, "days"]})
+    claim_reply_working_days: int = 2        # Bank of Ghana 6.2(1): the other bank must answer
+    claim_max_age_days: int = 90             # Bank of Ghana 6.3.1: no chargeback after this
     owners: dict = field(default_factory=lambda: {
         "atm_own": "ATM Operations", "atm_other": "Interbank Claims",
         "transfer_bank": "Transfers Reconciliation", "transfer_wallet": "Mobile Money Desk",
@@ -36,6 +59,17 @@ class BankRules:
     def __post_init__(self):
         if self.mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
+        for ch, (amount, unit) in self.refund_within.items():
+            if unit not in UNITS or type(amount) is not int or amount < 1:
+                raise ValueError(f"refund_within for {ch} must be a whole number and one of {UNITS}")
+
+    def refund_by(self, channel: str, at: datetime) -> datetime:
+        return add_time(at, *self.refund_within[channel])
+
+    def refund_source(self, channel: str) -> str:
+        """Names Bank of Ghana only while the setting still equals the published limit."""
+        limit, para = BOG.get(channel, (None, ""))
+        return f"Bank of Ghana {para}" if limit == tuple(self.refund_within[channel]) else "Team target"
 
     @classmethod
     def load(cls, path: str) -> "BankRules":
@@ -44,4 +78,10 @@ class BankRules:
         known = {f.name for f in fields(cls)}
         if set(raw) - known:
             raise ValueError(f"unknown settings: {sorted(set(raw) - known)}")
+        base = cls()
+        for k, v in raw.items():                 # a file may change one channel and keep the rest
+            if isinstance(getattr(base, k), dict):
+                if not isinstance(v, dict) or set(v) - set(getattr(base, k)):
+                    raise ValueError(f"unknown entries in {k}")
+                raw[k] = {**getattr(base, k), **v}
         return cls(**raw)

@@ -247,7 +247,8 @@ def case(cid: str, role: str = Depends(viewer)):
                 "language": cust.language, "contact": cust.contact}, "refund_due": c.refund_due, "execute_at": c.execute_at, "claim": c.claim,
                 "report": c.report, "checks": checks, "why_not_auto": blocked, "priority_why": c.priority_why, "timeline": c.timeline,
                 "evidence": [{**vars(x), "hard": x.hard} for x in e.evidence[c.debit.id]], "messages": world.store.get_messages(case_id=cid),
-                "claim_packet": e.claim_packet(c) if c.claim else None}
+                "claim_packet": e.claim_packet(c) if c.claim else None,
+                "refund_by": e.rules.refund_by(c.debit.channel, c.debit.at), "refund_source": e.rules.refund_source(c.debit.channel)}
 
 
 @app.post("/api/cases/{cid}/{action}")
@@ -319,6 +320,12 @@ def chat(c: Chat):
 def audit(money: bool = False):
     with world.lock:
         return {"check": world.store.verify(), "rows": world.store.get_audit(limit=80, money_only=money)}
+
+
+@app.get("/api/rules")
+def rules():
+    r = world.engine.rules
+    return [{"channel": ch, "limit": f"{n} {unit}", "source": r.refund_source(ch)} for ch, (n, unit) in r.refund_within.items()]
 
 
 @app.get("/api/results")

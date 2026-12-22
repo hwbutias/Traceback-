@@ -67,7 +67,7 @@ function Detail({id, me, tick, changed, tell, signIn}) {
       <p className="sm muted">${c.basis === 'model' ? `AI suggestion, ${Math.round(c.confidence * 100)}% confident. It cannot support a refund.` : c.confidence ? (c.evidence.some(e => e.hard && e.source === 'proof') ? `Based on hard evidence, ${Math.round(c.confidence * 100)}% confident.` : `Based on a message that still needs confirming, ${Math.round(c.confidence * 100)}% confident.`) : 'The evidence does not settle it yet.'}</p>
       ${c.flags.map(f => html`<div className="note warn" key=${f}>${f}</div>`)}
       ${c.status === 'auto_pending' && html`<div className="note ok">All checks passed. ${money(c.refund_due)} will be returned at ${when(c.execute_at)}, unless the bank's own undo arrives first.</div>`}
-      <dl className="facts">${[['Channel', CHANNEL[c.channel]], ['Where', c.debit.terminal], ['Time', when(c.at)], ['Reference', c.debit.ref], ['Owner', c.owner], ['Deadline', c.deadline && c.status !== 'resolved' ? when(c.deadline) : 'None'], ['Account', c.customer_info.account], ['Priority', c.priority + ' of 100']].map(([k, v]) => html`<div key=${k}><dt>${k}</dt><dd>${v}</dd></div>`)}</dl></section>
+      <dl className="facts">${[['Channel', CHANNEL[c.channel]], ['Where', c.debit.terminal], ['Time', when(c.at)], ['Reference', c.debit.ref], ['Owner', c.owner], ['Deadline', c.deadline && c.status !== 'resolved' ? when(c.deadline) : 'None'], ['Refund owed by', html`${when(c.refund_by)}<span className="sm muted" style=${{display: 'block'}}>${c.refund_source}</span>`], ['Account', c.customer_info.account], ['Priority', c.priority + ' of 100']].map(([k, v]) => html`<div key=${k}><dt>${k}</dt><dd>${v}</dd></div>`)}</dl></section>
     ${person && me.role !== 'officer' && me.role !== 'supervisor' && html`<section className="card act"><h2>This case needs a staff decision</h2><p className="muted" style=${{margin: '4px 0 12px'}}>${me.role ? 'Call-centre agents can see every case but cannot decide it.' : 'Anyone can look. Only signed-in staff can decide.'}</p>${!me.role && html`<button className="btn main" onClick=${signIn}>Sign in as staff</button>`}</section>`}
     ${person && (me.role === 'officer' || me.role === 'supervisor') && html`<section className="card act"><h2>${c.status === 'awaiting_approval' ? `Return ${money(c.refund_due)}?` : 'What do the source records show?'}</h2>
       ${c.status === 'awaiting_approval' && c.why_not_auto.length > 0 && html`<p className="muted sm">Not automatic because: ${c.why_not_auto.join('; ')}</p>`}
@@ -130,7 +130,8 @@ function Audit({tick, tell}) {
 }
 
 function Results({tell}) {
-  const [r, set] = useState(null);
+  const [r, set] = useState(null), [rules, setRules] = useState([]);
+  useEffect(() => { api('/rules').then(setRules).catch(() => {}); }, []);
   useEffect(() => { api('/results').then(set).catch(e => tell(e.message, 1)); }, []);
   if (!r) return html`<div className="card muted">Loading results…</div>`;
   if (!r.payments) return html`<div className="card">No results yet. Run <code>python -m tbengine.evaluate --save</code>.</div>`;
@@ -140,9 +141,11 @@ function Results({tell}) {
     [`${r.told_within_1h_pct}%`, 'Customers told within an hour', 'Target 100%', r.told_within_1h_pct === 100, `Typically ${r.median_minutes_to_tell} minutes after the debit`],
     [`${r.refunds_backed_and_logged_pct}%`, 'Refunds logged with hard evidence', 'Target 100%', r.refunds_backed_and_logged_pct === 100, `${r.refunds} refunds, ${r.automatic_refunds} of them automatic`],
     [r.refunds_on_ai_confidence_alone, 'Refunds on AI confidence alone', 'Target 0', r.refunds_on_ai_confidence_alone === 0, `${r.wrong_automatic_refunds} wrong automatic refunds, ${r.double_refunds} double refunds`],
+    [`${r.atm_on_time_pct.atm_own}%`, 'GCB ATM refunds within 24 hours', 'Bank of Ghana limit', r.atm_on_time_pct.atm_own === 100, `Other banks’ ATMs, 5 working days: ${r.atm_on_time_pct.atm_other}%. ${r.atm_detected_but_late ? r.atm_detected_but_late + ` detected failures were late or refused.` : `Every failure we detected was on time. The misses are ones where all records said success.`}`],
     [`${r.median_hours_to_refund} h`, 'Typical time to get money back', 'Target 50% faster', r.faster_pct >= 50, `Assumed manual process: ${r.assumed_manual_hours} h. GCB must supply the real figure.`]];
   return html`<${React.Fragment}><div><h1>Measured on a held-back test set</h1><p className="muted">${r.payments.toLocaleString()} synthetic payments with ${r.planted_problems} planted problems. This is not real bank performance.</p></div>
     <div className="results">${cards.map(c => html`<section className="card" key=${c[1]}><strong>${c[0]}</strong><b>${c[1]}</b><p className="sm muted" style=${{margin: '6px 0 10px'}}>${c[4]}</p><${Pill} t=${c[3] ? 'ok' : 'bad'}>${c[2]}: ${c[3] ? 'met' : 'missed'}</${Pill}></section>`)}</div>
+    <section className="card"><h2>How fast must money go back?</h2><p className="sm muted">Each case counts down to this limit from the moment of the debit. Refund amounts and approval limits are still our assumptions until GCB confirms them.</p><ul className="plain">${rules.map(x => html`<li key=${x.channel}><b>${CHANNEL[x.channel]}</b>: ${x.limit} <span className="muted">(${x.source})</span></li>`)}</ul></section>
     <section className="card"><h2>What it gets wrong</h2><ul className="plain"><li>It missed ${Object.values(r.missed_by_scenario).reduce((a, b) => a + b, 0)} problems where every record said success. Only the customer can report those.</li><li>${r.false_alarm_pct}% of healthy payments opened a case, almost all because of unfamiliar wording.</li><li>With no proof at all, the AI suggests the right case type ${r.classifier_no_proof_pct}% of the time.</li><li>The evidence reader got ${r.reader_unseen_wording} unseen phrases right. We wrote those phrases, so real logs will be harder.</li></ul></section></${React.Fragment}>`;
 }
 

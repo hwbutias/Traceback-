@@ -29,6 +29,15 @@
   "median_hours_to_refund": 0.6,
   "assumed_manual_hours": 53.8,
   "faster_pct": 98.9,
+  "atm_on_time_pct": {
+    "atm_other": 95.2,
+    "atm_own": 93.5
+  },
+  "atm_on_time_n": {
+    "atm_other": 42,
+    "atm_own": 77
+  },
+  "atm_detected_but_late": 0,
   "refunds": 304,
   "automatic_refunds": 230,
   "wrong_automatic_refunds": 0,
@@ -37,7 +46,7 @@
   "refunds_on_ai_confidence_alone": 0,
   "audit": {
     "ok": true,
-    "entries": 4439,
+    "entries": 4448,
     "broken_at": null
   },
   "hotspots": [

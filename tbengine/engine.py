@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 from . import messages
 from .codes import REASONS, WITH_OTHER_PARTY, clean_ref, read_by_rules
-from .config import BankRules
+from .config import BankRules, add_time
 from .models import (DELIVERED, HOLD, REAL_FAILURE, UNDETERMINED, Case, Customer, Debit, Evidence, cedis)
 from .store import Store
 
@@ -285,14 +285,19 @@ class Engine:
     def _set(self, c, now, action, owner):
         if c.action != action:
             c.action = action
-            hours = self.rules.deadline_hours.get(action, 24)
-            c.deadline, c.escalated = now + timedelta(hours=hours), False
-            self._note(c, now, SYSTEM, "routed", f"{action.replace('_', ' ')} · {owner} · due in {hours} h")
+            due = now + timedelta(hours=self.rules.deadline_hours.get(action, 24))
+            if action == "claim":
+                due = add_time(now, self.rules.claim_reply_working_days, "working days")
+            # A step can never be due later than the date the customer must have the money back.
+            c.deadline, c.escalated = min(due, self.rules.refund_by(c.debit.channel, c.debit.at)), False
+            self._note(c, now, SYSTEM, "routed", f"{action.replace('_', ' ')} · {owner} · due {c.deadline:%d %b %H:%M}")
         c.owner = owner
 
     def claim_packet(self, c) -> dict:
-        d = c.debit
-        return {"to": d.partner, "reference": d.ref, "amount_pesewas": c.refund_due, "time": d.at.isoformat(),
+        """Holds the details Bank of Ghana 6.0(3) lists for a wrongful-debit claim. Accounts stay masked."""
+        d, cust = c.debit, self.customers[c.debit.customer]
+        return {"issuer": "GCB Bank", "to": d.partner, "customer": cust.name, "account": f"****{cust.account[-4:]}",
+                "file_before": (d.at + timedelta(days=self.rules.claim_max_age_days)).isoformat(), "reference": d.ref, "amount_pesewas": c.refund_due, "time": d.at.isoformat(),
                 "terminal": d.terminal, "reason": [e.reason for e in self.evidence[d.id] if e.hard],
                 "evidence": [e.raw for e in self.evidence[d.id] if e.hard and e.source == "proof"]}
 

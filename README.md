@@ -36,7 +36,7 @@ python -m tbengine.check_gemini         # live Gemini check, about a minute
 | Part | File | What it does |
 |---|---|---|
 | Matching, diagnosis, routing, money checks | `engine.py` | Rules only. Decides everything about money. |
-| Limits, deadlines, owners | `config.py` | Placeholders for GCB to replace |
+| Limits, deadlines, owners | `config.py` | Bank of Ghana refund limits, plus placeholders for GCB to replace |
 | Known message formats | `codes.py` | Maps them to standard reason codes |
 | AI | `ai.py` | Reads unfamiliar wording; suggests a case type when no proof exists |
 | Hotspots | `hotspots.py` | Finds ATMs, partners and hours failing more than normal |
@@ -46,7 +46,7 @@ python -m tbengine.check_gemini         # live Gemini check, about a minute
 | Staff sign-in | `auth.py` | Sets who may decide a case |
 | Dashboard | `app.py`, `web/` | FastAPI and React, with no build step |
 
-See [failure types and ownership](docs/failure-types.md) and [safety and AI guardrails](docs/safety.md).
+See [where our rules come from](docs/ghana-rules.md), [failure types and ownership](docs/failure-types.md) and [safety and AI guardrails](docs/safety.md).
 
 ## Known limits
 
@@ -55,6 +55,6 @@ See [failure types and ownership](docs/failure-types.md) and [safety and AI guar
 - The Twi has not been checked by native speakers.
 - WhatsApp, SMS, USSD and calls are simulated. Speech recognition is not connected.
 - Gemini has had one small live check: `gemini-3.5-flash-lite` read 8 of 10 difficult phrases correctly, against 4 of 10 for the local model. We wrote the phrases, so real logs may differ. A free key allows few calls a minute; when calls fail, the local model takes over for a minute.
-- Message formats, failure rates, limits and the manual-process baseline are our assumptions.
+- Refund deadlines for ATMs and cards follow published Bank of Ghana rules. Message formats, failure rates, refund amount limits and the manual-process baseline are our assumptions.
 
 Licensed under Apache 2.0. `tbengine/web/vendor` contains React and ReactDOM (MIT) and htm (Apache 2.0).

@@ -91,6 +91,15 @@ def run(seed=2027, n=3000, days=5):
     base = manual_baseline(pays, seed)
     revs = e.store.all_reversals()
     truth = {p.debit.id: p for p in pays}
+    # Every ATM refund owed counts, including failures we missed and claims the other bank refused.
+    paid = {x["debit_id"]: datetime.fromisoformat(str(x["at"])) for x in revs}
+    on_time, detected_late = defaultdict(list), 0
+    for p in planted:
+        if p.debit.family == "atm" and p.truth == REAL_FAILURE and p.scenario != "late_undo":
+            d = p.debit
+            ok = d.id in paid and paid[d.id] <= e.rules.refund_by(d.channel, d.at)
+            on_time[d.channel].append(ok)
+            detected_late += bool(case(p)) and not ok
     auto = [r for r in revs if r["by"] == "TraceBack rules"]
     logs = {a["data"]["debit"]: a["data"] for a in e.store.get_audit(limit=10**6, money_only=True)}
     backed = [r for r in revs if r["debit_id"] in logs and logs[r["debit_id"]]["evidence"]
@@ -120,6 +129,8 @@ def run(seed=2027, n=3000, days=5):
         "told_within_1h_pct": pct([h <= 1 for h in told_h]), "median_minutes_to_tell": round(60 * statistics.median(told_h), 1),
         "median_hours_to_refund": round(statistics.median(fixed), 1), "assumed_manual_hours": round(base, 1),
         "faster_pct": round(100 * (1 - statistics.median(fixed) / base), 1),
+        "atm_on_time_pct": {k: pct(v) for k, v in sorted(on_time.items())}, "atm_on_time_n": {k: len(v) for k, v in sorted(on_time.items())},
+        "atm_detected_but_late": detected_late,
         "refunds": len(revs), "automatic_refunds": len(auto),
         "wrong_automatic_refunds": sum(1 for r in auto if truth[r["debit_id"]].truth != REAL_FAILURE),
         "double_refunds": sum(1 for c in e.cases.values() if "Bank undo arrived after our refund" in c.flags),

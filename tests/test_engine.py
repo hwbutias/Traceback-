@@ -287,3 +287,37 @@ def test_doubtful_claim_is_not_promised_a_refund(w):
     d = w.debit(); o = w.debit(amount=20000, at=T0 + timedelta(minutes=2), terminal="ATM-2")
     w.ev(o, "switch", "RC=00"); w.ev(o, "proof", "DISP-OK 1 NOTES TAKEN"); w.at(8); w.ev(d, "proof", "DISP-ERR E1", 9); w.at(9)
     assert w.case(d).flags and [m["stage"] for m in w.e.store.get_messages()][-1] == "checking"
+
+
+def test_refund_limits_follow_bank_of_ghana():
+    from tbengine.config import add_time
+    r, fri = BankRules(), datetime(2026, 12, 18, 15)
+    assert r.refund_by("atm_own", fri) == datetime(2026, 12, 19, 15)
+    assert r.refund_by("atm_other", fri) == datetime(2026, 12, 25, 15)          # five working days, over a weekend
+    assert add_time(datetime(2026, 12, 19, 9), 1, "working days") == datetime(2026, 12, 21, 9)   # from a Saturday
+    assert r.refund_source("atm_own") == "Bank of Ghana 1.3(g)" and r.refund_source("ghqr") == "Team target"
+    assert set(r.refund_within) == set(r.window_minutes)
+
+
+def test_no_step_is_due_after_the_refund_limit(w):
+    d = w.fail(amount=90000); assert w.case(d).status == "awaiting_approval"
+    late = w.debit(cust="C2"); w.ev(late, "switch", "RC=00"); w.at(20 * 60)
+    c = w.case(late); assert c.action == "investigate" and c.deadline == w.e.rules.refund_by("atm_own", late.at)
+    w.at(24 * 60 + 1); assert c.escalated
+
+
+def test_claim_holds_the_required_details(w):
+    d = w.fail(channel="atm_other", amount=30000); c = w.case(d); p = w.e.claim_packet(c)
+    assert all(p[k] for k in ("issuer", "customer", "account", "time", "amount_pesewas", "reference", "to", "terminal"))
+    assert p["account"] == "****1234" and p["file_before"] == (d.at + timedelta(days=90)).isoformat()
+    assert c.deadline <= w.e.rules.refund_by("atm_other", d.at)
+
+
+def test_a_rules_file_changes_one_channel_and_loses_the_official_label(tmp_path):
+    p = tmp_path / "r.json"; p.write_text('{"auto_wait_minutes": 120, "refund_within": {"pos": [3, "days"]}}')
+    r = BankRules.load(str(p))
+    assert r.refund_within["pos"] == [3, "days"] and r.refund_within["atm_own"] == [24, "hours"] and r.auto_wait_minutes == 120
+    assert r.refund_source("pos") == "Team target"
+    for bad in ('{"refund_within": {"boat": [1, "days"]}}', '{"refund_within": {"pos": [0, "days"]}}', '{"refund_within": {"pos": [1, "weeks"]}}'):
+        p.write_text(bad)
+        with pytest.raises(ValueError): BankRules.load(str(p))

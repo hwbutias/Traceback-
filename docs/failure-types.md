@@ -25,11 +25,13 @@ If records conflict or are missing, the case goes to a person.
 
 ## Deadlines
 
-Automatic refund 2 h, refund approval 8 h, investigation 24 h, claim 72 h, hold 72 h. Past the deadline, the case is escalated to the owner's supervisor.
+The customer must have the money back within 24 hours (GCB ATM) or 5 working days (other bank's ATM), as Bank of Ghana requires. Other channels: 7 days. See [where our rules come from](ghana-rules.md).
+
+Our own steps: automatic refund 2 h, refund approval 8 h, investigation 24 h, claim 2 working days, hold 72 h. No step can be due after the refund limit. Past the deadline, the case is escalated to the owner's supervisor.
 
 ## Questions for GCB
 
-1. Are these the right owners and deadlines, and what does Bank of Ghana require?
+1. Are these the right owners and deadlines, and are the 2018 Bank of Ghana limits still current?
 2. What are the real reason codes and message formats?
 3. How long after a failure can GCB's own automatic reversal still arrive? We wait 30 minutes. If the true figure is longer, that setting must rise or customers could be paid twice.
 4. What automatic refund limit, if any, would compliance accept? We use GHS 500.
