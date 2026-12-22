@@ -1,0 +1,20 @@
+# Render Blueprint: rebuilds the demo from this repository. Render asks for the passwords; they are never stored here.
+services:
+  - type: web
+    name: traceback-demo
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn tbengine.app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: STAFF_OFFICER_PASSWORD
+        sync: false
+      - key: STAFF_SUPERVISOR_PASSWORD
+        sync: false
+      - key: STAFF_AGENT_PASSWORD
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false

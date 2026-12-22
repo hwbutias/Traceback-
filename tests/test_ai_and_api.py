@@ -444,3 +444,39 @@ def test_the_complete_demo_journey():
     assert next(p for p in c.get("/api/customers").json() if p["id"] == "C0005")["payments"][0]["label"] == "Money returned"
     assert {"case_opened", "case_taken", "evidence_confirmed", "reversal_posted", "customer_told"} <= {t["event"] for t in k["timeline"]}
     assert c.get("/api/audit").json()["check"]["ok"]
+
+
+# ---------- web safety ----------
+def test_every_answer_carries_the_safety_headers():
+    for path in ("/", "/web/app.js", "/api/me", "/healthz", "/api/cases/none"):
+        h = c.get(path).headers
+        assert "default-src 'self'" in h["content-security-policy"] and "unsafe" not in h["content-security-policy"]
+        assert h["x-frame-options"] == "DENY" and h["x-content-type-options"] == "nosniff"
+    assert c.get("/api/me").headers["cache-control"] == "no-store" and c.get("/docs").status_code == 404
+
+
+def test_other_websites_cannot_act_for_signed_in_staff():
+    mode = web.world.engine.rules.mode
+    for bad in ({"origin": "https://evil.example"}, {"origin": "null"}, {"sec-fetch-site": "cross-site"}):
+        assert as_["supervisor"].post("/api/mode", json={"mode": "shadow"}, headers=bad).status_code == 403
+    assert web.world.engine.rules.mode == mode
+    assert as_["supervisor"].post("/api/mode", json={"mode": mode}, headers={"origin": "http://testserver", "sec-fetch-site": "same-origin"}).status_code == 200
+
+
+def test_plain_http_is_sent_to_https_behind_the_host():
+    r = c.get("/", headers={"x-forwarded-proto": "http"}, follow_redirects=False)
+    assert r.status_code == 308 and r.headers["location"] == "https://testserver/"
+    assert "max-age" in c.get("/", headers={"x-forwarded-proto": "https"}).headers["strict-transport-security"]
+    assert c.get("/healthz", headers={"x-forwarded-proto": "http"}).json() == {"ok": True}
+
+
+def test_passwords_are_kept_only_as_slow_hashes():
+    s = Staff({"STAFF_OFFICER_PASSWORD": "a-long-password"}); assert "a-long-password" not in repr(vars(s)) and len(s.passwords["officer"]) == 64
+    assert s.sign_in("officer", "a-long-password", "x") and not s.sign_in("agent", "a-long-password", "x")
+
+
+def test_old_chats_are_forgotten_before_memory_fills(monkeypatch):
+    from tbengine import assistant
+    monkeypatch.setattr(assistant, "MAX_CHATS", 3)
+    ids = [c.post("/api/chat", json={"customer": "C0000"}).json()["session"] for _ in range(5)]
+    assert len(web.world.assistant.sessions) == 3 and ids[-1] in web.world.assistant.sessions and ids[0] not in web.world.assistant.sessions

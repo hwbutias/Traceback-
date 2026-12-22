@@ -85,6 +85,7 @@ WORDS = {
 
 
 KEYPAD = ("ussd", "voice")
+MAX_CHATS = 1000
 
 # Amounts are recognised but not used: only 5 and 10 cedis were ever tested.
 SPOKEN = {"yes": "Aane (yes)", "no": "Daabi (no)", "help": "Boa me (help me)", "balance": "Me sika no aka sɛn (how much money is left)"}
@@ -103,7 +104,9 @@ class Assistant:
     def start(self, customer_id, channel, now, debit=""):
         """The phone number identifies the customer; the digits then verify them."""
         cust = self.e.customers[customer_id]
-        sid = secrets.token_hex(8)
+        sid = secrets.token_hex(16)
+        while len(self.sessions) >= MAX_CHATS:           # forget the oldest chats, so visitors cannot fill the memory
+            del self.sessions[next(iter(self.sessions))]
         self.sessions[sid] = {"cust": cust, "channel": channel, "lang": cust.language, "state": "verify", "tries": 0, "choices": [],
                               "after": debit if debit in self.e.by_customer[cust.id] else ""}      # tapped in the app
         words = S[cust.language]

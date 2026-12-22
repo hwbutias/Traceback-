@@ -2,19 +2,52 @@
 
 TraceBack finds payments where the customer was debited but nothing arrived. It works out what happened, refunds the clear cases safely, sends the rest to one owner with the evidence, and tells the customer before they ask.
 
-It is a prototype for GCB, built for the ATF AI Challenge. **All data is synthetic and all refunds are simulated.** It is not connected to any bank, GhIPSS or telecom system.
+**Live demo:** https://traceback-demo.onrender.com. It runs on a free server, so the first page can take a minute or more to wake up.
+
+**Built by Team IntegraFlow** as a prototype for GCB, for the ATF AI Challenge. **All data is synthetic and all refunds are simulated.** It is not connected to any bank, GhIPSS or telecom system.
+
+## What works
+
+| Area | What it does |
+|---|---|
+| **Detection and reconciliation** | Matches every debit with the switch, the other side's proof and core banking, across ATMs, transfers and shops |
+| **Diagnosis** | Real failure, temporary hold, or delivered but unconfirmed, with the cause and the evidence |
+| **Safe refunds** | Fixed rules and hard evidence only. Small, clear failures are refunded once, automatically. Everything else needs a person |
+| **Two-person rule** | Whoever supplies the proof cannot approve the refund |
+| **Case management** | One owner and deadline per case, a fair priority score, taking a case, notes, claims to other banks and escalation |
+| **Customers** | Told first by SMS, WhatsApp or voice, in English or draft Twi. They can also report a problem in their own words |
+| **Dashboard** | Problems found, time to return money, failure hotspots, monthly report and savings calculator |
+| **Audit log** | Every step is chained to the one before, and the database refuses edits |
+
+**AI never moves money.** It reads unfamiliar wording and suggests. [Rules and people decide](docs/safety.md).
+
+### Results on 3,000 synthetic payments
+
+| Measure | Result | Target |
+|---|---|---|
+| Problems found, weakest channel | 96.4% | 90% |
+| Correct case type, weakest channel | 96.0% | 85% |
+| Customers told within an hour | 100% | 100% |
+| Wrong or double automatic refunds | 0 | 0 |
+
+These are not real bank results. [Full results](docs/results.json).
+
+**See it in five minutes:** follow [one complete recovery, start to finish](docs/demo-journey.md).
 
 ## Run it
 
-Needs Python 3.11 or newer.
+Needs Python 3.12 or newer.
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
+git clone https://github.com/hwbutias/Traceback-.git && cd Traceback-
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn tbengine.app:app
 ```
 
-Open http://localhost:8000, or try the [live demo](https://traceback-demo.onrender.com). On **Overview**, play any of the twelve stories, then move the clock forward to see what happens next.
+Open http://localhost:8000, or use the live demo. On **Overview**, play any of the twelve stories, then move the clock forward to see what happens next.
+
+To decide cases, staff must sign in. Set the passwords before you start the server. All settings are optional and listed in [`.env.example`](.env.example).
 
 | Option | Setting |
 |---|---|
@@ -31,6 +64,21 @@ python -m tbengine.evaluate --save      # rewrites docs/results.json, shown on t
 python -m tbengine.check_gemini         # live Gemini check, about a minute
 python -m tbengine.check_words          # customers' own words; add --gemini for the live model
 ```
+
+GitHub runs all the tests on every push, with a real PostgreSQL, and checks that the published results can be reproduced.
+
+## Security
+
+- **Passwords** come from the server's settings, never the code, and are kept in memory only as slow, salted hashes (scrypt). Eight wrong tries in five minutes blocks that visitor.
+- **Sessions** use a random token in an `HttpOnly`, `SameSite=Strict` cookie, `Secure` over HTTPS. They end after 8 hours or at sign-out.
+- **Roles** are checked on the server for every decision. Nothing the browser sends can change them.
+- **Other websites** cannot act for signed-in staff, show TraceBack inside their page, or run scripts in it.
+- **HTTPS** is forced on the live site.
+- **No secrets or real customer data** are in this repository.
+
+## Hosting
+
+[`render.yaml`](render.yaml) describes the web service, so Render can rebuild it from this repository. It asks for the passwords and never stores them here.
 
 ## How it works
 

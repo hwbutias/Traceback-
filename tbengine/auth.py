@@ -26,11 +26,18 @@ def _h(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def _slow(password: str, salt: bytes) -> bytes:
+    """Deliberately slow, so a stolen hash cannot be guessed quickly."""
+    return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+
+
 class Staff:
     def __init__(self, env=os.environ, clock=time.monotonic):
         self.clock = clock
         found = {u: env.get(f"STAFF_{u.upper()}_PASSWORD", "") for u in STAFF}
-        self.passwords = {u: _h(p) for u, p in found.items() if len(p) >= MIN_LENGTH}
+        self.salt = secrets.token_bytes(16)
+        self.passwords = {u: _slow(p, self.salt) for u, p in found.items() if len(p) >= MIN_LENGTH}
+        self.nobody = secrets.token_bytes(64)          # compared when the account is off, so timing gives nothing away
         self.sessions: dict[str, tuple[str, float]] = {}     # hash of token -> (user, expiry)
         self.misses: dict[str, list[float]] = {}
 
@@ -39,7 +46,7 @@ class Staff:
         self.misses = {k: t for k, v in self.misses.items() if (t := [x for x in v if now - x < WINDOW])}
         if len(self.misses.get(source, [])) >= TRIES:
             raise TooMany
-        good = hmac.compare_digest(self.passwords.get(user, _h(secrets.token_hex())), _h(password))
+        good = hmac.compare_digest(self.passwords.get(user, self.nobody), _slow(password, self.salt))
         if not good:
             self.misses.setdefault(source, []).append(now)
             return None

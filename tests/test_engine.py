@@ -99,7 +99,7 @@ def test_limit(w, change, failing):
 
 
 def test_daily_cap_stops_a_third_automatic_refund(w):
-    ds = [w.fail(amount=10000 + i * 1000, terminal=f"ATM-{i}") for i in range(2)]
+    _ = [w.fail(amount=10000 + i * 1000, terminal=f"ATM-{i}") for i in range(2)]
     w.at(31)
     assert len(w.e.store.all_reversals()) == 2
     d = w.debit(amount=9000, at=T0 + timedelta(minutes=40)); w.ev(d, "proof", "DISP-ERR E1"); w.at(50); w.at(90)

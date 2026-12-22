@@ -13,10 +13,11 @@ import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi.concurrency import run_in_threadpool
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -126,7 +127,40 @@ class World:
 world = World()
 staff = Staff()
 twi = TwiCommands()
-app = FastAPI(title="TraceBack")
+app = FastAPI(title="TraceBack", docs_url=None, redoc_url=None)      # those pages load scripts from another site
+
+HEADERS = {
+    # Only our own files may run or load, and no other site may show TraceBack inside its page.
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "microphone=(self), camera=(), geolocation=()"}
+
+
+def over_https(request: Request) -> bool:
+    return "https" in (request.url.scheme, request.headers.get("x-forwarded-proto", "").split(",")[0].strip())
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    origin = request.headers.get("origin")
+    if request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "http" and request.url.path != "/healthz":
+        response = RedirectResponse(str(request.url.replace(scheme="https")), 308)
+    elif request.method not in ("GET", "HEAD", "OPTIONS") and (
+            request.headers.get("sec-fetch-site") in ("cross-site", "same-site") or (origin and urlsplit(origin).netloc != request.headers.get("host"))):
+        response = JSONResponse({"detail": "Requests from other websites are not accepted."}, 403)
+    else:
+        response = await call_next(request)
+    response.headers.update(HEADERS)
+    # Answers are never stored. Pages and scripts are checked each time, so a new release shows at once.
+    response.headers["Cache-Control"] = "no-store" if request.url.path.startswith("/api/") else "no-cache"
+    if over_https(request):
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    return response
+
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
 
 
 def viewer(request: Request) -> str:
@@ -202,8 +236,7 @@ def signin(s: SignIn, request: Request, response: Response):
         world.store.log(world.sim.now, name, "signed_in" if token else "sign_in_failed", None)
     if not token:
         raise HTTPException(401, "That account and password do not match.")
-    https = "https" in (request.url.scheme, request.headers.get("x-forwarded-proto", "").split(",")[0])
-    response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True, samesite="strict", secure=https)
+    response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True, samesite="strict", secure=over_https(request))
     return {"role": s.user, "name": name}
 
 
