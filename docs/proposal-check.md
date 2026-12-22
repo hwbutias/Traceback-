@@ -11,11 +11,11 @@ Checked on 22 December 2026 against the approved proposal. Everything runs on sy
 | Claims to other banks and acquirers | Works, with simulated replies | Yaw's story |
 | Append-only audit log | Works | Audit log page |
 | Failure hotspots by ATM, partner and time of day | Works | Overview |
-| Tell the customer first, by SMS, WhatsApp or voice | Works, simulated. Voice messages are shown as text | Customer phones |
+| Tell the customer first, by SMS, WhatsApp or voice | Works, simulated. Voice messages are also read aloud, in Twi or English | Customer phones |
 | Proof to both the customer and the shop | Works | Akosua's case, "Messages sent" |
 | Assistant on WhatsApp, USSD, the app and phone that knows the customer's payments | Works, simulated | Customer phones |
 | Customers report a failure in their own words, English or Twi | Works. Gemini when on, word rules when off | Efua's story |
-| Speak English or Twi | English: whole sentences, through the browser's speech service. Twi: a few commands only | Customer phones |
+| Speak English or Twi | TraceBack reads every call aloud in both languages. It understands whole English sentences, through the browser's speech service, but only a few Twi commands | Customer phones |
 | Short case brief for staff | Works. Built from the record, each line with its source; Gemini can shorten it | "Case brief" on a case |
 | A person takes over with the case notes | Works | "Customers waiting for a call" |
 | Shadow, staff-approval and automatic modes | Works | Mode menu, supervisor only |
@@ -52,7 +52,7 @@ Not covered: a new location as a warning, and saving open cases across a restart
 ## Not done yet
 
 - **Tests with people:** 5–8 bank staff, 10–15 customers, and the 85% unassisted completion target.
-- **Twi wording** checked by native speakers.
+- **Twi wording and the computer-made Twi voice** checked by native speakers, best of all people who cannot read.
 - **WhatsApp, SMS and phone sandbox gateways.** All channels are simulated inside the app.
 - **Twi speech** beyond a few commands, and any real phone call.
 - **GCB's own** limits, codes, owners and manual baseline.

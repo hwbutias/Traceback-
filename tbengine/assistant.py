@@ -12,12 +12,15 @@ from datetime import timedelta
 from .ai import mask
 from .listen import urgency
 from .messages import SHORT, T, WHAT
+from .speak import clips
 from .models import DELIVERED, HOLD, cedis
 
 S = {
     "en": {
         "hello": "Hello, this is TraceBack for GCB. To protect you, enter the last 4 digits of your account number. Never share your PIN.",
         "zero": " Press 0 at any time to talk to a person.",
+        "other": "For Twi, press 9.",
+        "call_keys": "Press 8 to hear this again. Press 0 to talk to a person.",
         "bad_id": "That does not match. Please try the last 4 digits of your account number again.",
         "locked": "I could not verify you, so I am passing you to a person. Nothing has changed on your account.",
         "is_this": "We see a GHS {amt} {what} at {when} that did not complete. Is this the one?",
@@ -46,6 +49,8 @@ S = {
     "tw": {
         "hello": "Akwaaba. Yɛyɛ TraceBack a ɛwɔ GCB. Sɛ yɛbɛbɔ wo ho ban nti, kyerɛw wo akontaa nɔma no mu nɔma 4 a etwa toɔ. Mfa wo PIN nkyerɛ obiara.",
         "zero": " Mia 0 bere biara a wopɛ sɛ wo ne obi kasa.",
+        "other": "Sɛ wopɛ English a, mia 9.",
+        "call_keys": "Sɛ wopɛ sɛ wotie bio a, mia 8. Sɛ wopɛ sɛ wo ne obi kasa a, mia 0.",
         "bad_id": "Ɛne nea yɛwɔ no nhyia. Yɛsrɛ wo, san kyerɛw wo akontaa nɔma no mu nɔma 4 a etwa toɔ.",
         "locked": "Mantumi anhu sɛ ɛyɛ wo, enti mede wo rekɔma obi. Hwee nsesae wɔ wo akontaa no mu.",
         "is_this": "Yɛhu {what}, GHS {amt}, {when}, a anwie yie. Ɛyɛ eyi anaa?",
@@ -102,7 +107,7 @@ class Assistant:
     def __init__(self, engine):
         self.e, self.sessions = engine, {}
 
-    def start(self, customer_id, channel, now, debit=""):
+    def start(self, customer_id, channel, now, debit="", answer=0):
         """The phone number identifies the customer; the digits then verify them."""
         cust = self.e.customers[customer_id]
         sid = secrets.token_hex(16)
@@ -110,8 +115,18 @@ class Assistant:
             del self.sessions[next(iter(self.sessions))]
         self.sessions[sid] = {"cust": cust, "channel": channel, "lang": cust.language, "state": "verify", "tries": 0, "choices": [],
                               "after": debit if debit in self.e.by_customer[cust.id] else ""}      # tapped in the app
-        words = S[cust.language]
-        return self._out(sid, "hello", raw=words["hello"] + words["zero"] if channel in KEYPAD else None)
+        if answer:                       # we called them: they only listen. No digits, no menu.
+            body = next((m for m in self.e.store.get_messages(customer=cust.id) if m["id"] == answer and m["channel"] == "voice"), None)
+            if body:
+                self.sessions[sid].update(state="answered", lang=body["language"], channel="voice")
+                return self._out(sid, None, raw=f"{body['body']} {S[body['language']]['call_keys']}")
+        return self._hello(sid)
+
+    def _hello(self, sid):
+        s = self.sessions[sid]
+        words = S[s["lang"]]
+        return self._out(sid, "hello", raw=words["hello"] + (words["zero"] if s["channel"] in KEYPAD else "")
+                         + (f" {words["other"]}" if s["channel"] == "voice" else ""))
 
     def own_words(self, sid, text):
         """True when the message is a sentence to understand, not a menu choice, a code or a secret."""
@@ -138,6 +153,11 @@ class Assistant:
         text = text.strip()[:500]
         if text == "0" and s["channel"] in KEYPAD:
             return self._zero(sid, s, now)
+        if s["channel"] == "voice" and (text == "8" or s["state"] == "answered"):
+            return s["last"]                            # hear it again
+        if s["channel"] == "voice" and text == "9":
+            s["lang"] = "en" if s["lang"] == "tw" else "tw"
+            return self._hello(sid) if s["state"] == "verify" else self._out(sid, "lang", menu=True)
         if s["state"] == "verify":
             return self._verify(sid, s, text, now)
         if self._secret(text):
@@ -309,8 +329,10 @@ class Assistant:
         labels = [k for k, _ in s["choices"]]
         if s["channel"] == "ussd":           # basic phones: plain letters
             return {**self._screen(sid, s, text.translate(SHORT), s["choices"], end), "handoff": key in HANDOFF}
-        return {"session": sid, "text": text, "options": labels, "end": end, "language": s["lang"],
-                "can_speak": s["state"] == "open", "handoff": key in HANDOFF}
+        s["last"] = {"session": sid, "text": text, "options": labels, "end": end, "language": s["lang"], "digits": 4 if s["state"] == "verify" else 1,
+                     "can_speak": s["state"] == "open", "handoff": key in HANDOFF,
+                     "clips": clips(text, labels) if s["lang"] == "tw" and s["channel"] == "voice" else []}
+        return s["last"]
 
     def _screen(self, sid, s, text, choices, end):
         """A USSD screen holds 182 characters, so longer replies continue on a second screen."""

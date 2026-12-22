@@ -66,3 +66,7 @@ code{font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywher
 .calc{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.calc label{display:grid;gap:5px;font-size:13px;align-content:end}
 .calc input{border:1px solid #bccbc5;border-radius:8px;padding:8px 10px;width:100%;font-size:16px}
 .look{margin:0;padding:10px 24px;background:var(--holdbg);color:var(--hold);font-size:14px}@media(max-width:640px){.look{padding:10px 14px}}
+.keys{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:8px 14px}.keys button{border:0;border-radius:10px;background:#ffffff1f;color:inherit;font:600 19px/1 inherit;font-family:inherit;padding:9px 0;cursor:pointer}
+.keys button:hover{background:#ffffff33}.keys .typed{grid-column:1/-1;text-align:center;min-height:20px;font-size:14px}
+.ring{margin:10px;padding:14px;border-radius:12px;background:#f2b632;color:#143a31;display:grid;gap:8px;text-align:center}.listen{display:block;margin-top:8px}
+.phone.tall{height:820px}.call .btn:not(.main):not(.rec){color:var(--ink)}.call .say .btn.main{background:#fff;color:var(--deep)}.call .lang{padding:4px 14px}

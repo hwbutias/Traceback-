@@ -16,6 +16,7 @@ TraceBack finds payments where the customer was debited but nothing arrived. It 
 | **Two-person rule** | Whoever supplies the proof cannot approve the refund |
 | **Case management** | One owner and deadline per case, a fair priority score, taking a case, notes, claims to other banks and escalation |
 | **Customers** | Told first by SMS, WhatsApp or voice, in English or draft Twi. They can also report a problem in their own words |
+| **Customers who cannot read** | GCB rings them and TraceBack speaks, in Twi or English. They only answer and listen: 8 plays it again, 0 calls a person. Every menu choice is read aloud too |
 | **Dashboard** | Problems found, time to return money, failure hotspots, monthly report and savings calculator |
 | **Audit log** | Every step is chained to the one before, and the database refuses edits |
 
@@ -93,6 +94,7 @@ GitHub runs all the tests on every push, with a real PostgreSQL, and checks that
 | Customer assistant | `assistant.py`, `messages.py` | WhatsApp, app, USSD and phone, English and draft Twi |
 | Customers' own words | `listen.py` | Links a sentence in English, Pidgin or Twi to one of the customer's payments, for them to confirm |
 | Case brief | `brief.py` | What happened, what proves it, what to do and what to say, each with its source |
+| Speaking Twi | `speak.py`, `web/twi/` | Reads messages and menus aloud from short recorded clips. Amounts and times are said in Twi words. |
 | Spoken Twi commands | `voice.py` | Our own small recogniser. The customer confirms before anything happens. |
 | Records | `store.py` | Tamper-evident audit log; one refund per debit, enforced by the database |
 | Synthetic world | `generator.py`, `simulator.py` | Customers, payments, planted failures, simulated staff and partners |
@@ -107,7 +109,7 @@ See [the requirements](docs/PRD.md), [a five-minute demo journey](docs/demo-jour
 - Open cases live in memory and the demo world is rebuilt at start-up, so a restart loses them.
 - The two-person rule compares sign-in accounts. With shared accounts it cannot tell two people using the same one apart. If the supervisor supplies the proof for a refund above GHS 2,000, a second supervisor is needed, and the demo has only one.
 - "Problems found" on Overview is measured against answers planted in the synthetic data. A real bank has no such answers.
-- The Twi has not been checked by native speakers.
+- The Twi has not been checked by native speakers, and neither has the Twi voice. A computer made it, so some words may sound wrong. Each clip in `web/twi/` can be replaced with a real person's recording. [How we made it](speech/README.md#the-twi-voice).
 - WhatsApp, SMS, USSD and calls are simulated. Twi speech covers only a few commands (yes, no, help, how much is left), and has [not been tested on real calls](speech/README.md).
 - Gemini has had one small live check: `gemini-3.5-flash-lite` read 8 of 10 difficult phrases correctly, against 4 of 10 for the local model. We wrote the phrases, so real logs may differ. A free key allows few calls a minute; when calls fail, the local model takes over for a minute.
 - On 24 sentences we wrote in English, Pidgin and Twi, Gemini found the right meaning in 21 of the 22 calls that went through. Our word rules got 17 of 24 at first, and 21 after we improved them on those same sentences, so real customers will be harder.

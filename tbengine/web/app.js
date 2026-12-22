@@ -127,6 +127,21 @@ function Cases({sel, setSel, me, tick, changed, tell, signIn}) {
     ${sel ? html`<${Detail} id=${sel} me=${me} tick=${tick} changed=${changed} tell=${tell} signIn=${signIn}/>` : html`<div className="card muted">Choose a case.</div>`}</div>`;
 }
 
+// Reads aloud: recorded clips for Twi, the browser's own voice for English.
+let playing = null;
+function quiet() { if (playing) { playing.pause(); playing.onended = playing.onerror = null; playing = null; } if (window.speechSynthesis) speechSynthesis.cancel(); }
+function aloud(text, lang, clips, options) {
+  quiet();
+  if (lang === 'tw') {
+    const all = (clips || []).map(f => { const a = new Audio('/web/twi/' + f); a.preload = 'auto'; return a; });
+    const next = i => { playing = all[i] || null; if (!playing) return; playing.onended = playing.onerror = () => next(i + 1); playing.play().catch(() => { playing = null; }); };
+    return next(0);
+  }
+  if (!window.speechSynthesis) return;
+  const menu = (options || []).map((o, i) => ` ${o.replace(' · ', ', ')}, press ${i + 1}.`).join('') + (options && options.length ? ' To hear this again, press 8.' : '');
+  const u = new SpeechSynthesisUtterance((text + menu).replace(/GHS ([\d,.]*\d)/g, '$1 cedis').replace(/ ?Ref TB-\d+\./g, '')); u.lang = 'en-GB'; u.rate = .95; speechSynthesis.speak(u);
+}
+
 // Records up to 4 seconds and returns a 16-bit WAV. Nothing is kept on the phone.
 function toWav(buf) {
   const a = buf.getChannelData(0), v = new DataView(new ArrayBuffer(44 + a.length * 2)), s = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
@@ -147,7 +162,7 @@ function Mic({session, send, busy}) {
   const fail = t => { setSt('idle'); setR({err: t}); };
   const start = async () => {
     if (!navigator.mediaDevices || !window.MediaRecorder) return fail('This browser cannot record. Please use the buttons.');
-    setR(null); setSt('asking');
+    quiet(); setR(null); setSt('asking');
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true}}); }
     catch { return alive.current && fail('I cannot use the microphone. Allow it in your browser settings, or use the buttons.'); }
@@ -181,11 +196,21 @@ function EnglishMic({send, busy}) {
     r.onresult = e => { got = true; setHeard(e.results[0][0].transcript.slice(0, 300)); };
     r.onerror = e => { got = true; setErr(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'I cannot use the microphone. Allow it in your browser settings, or type.' : 'I did not catch that. Please try again or type.'); };
     r.onend = () => { setSt('idle'); if (!got) setErr('I did not hear anything. Please try again.'); };
-    setHeard(''); setErr(''); setSt('on');
+    quiet(); setHeard(''); setErr(''); setSt('on');
     try { r.start(); } catch { setSt('idle'); setErr('I cannot listen right now. Please type.'); }
   };
   return html`<div className="mic" aria-live="polite">${heard ? html`<${React.Fragment}><div>I heard “<b>${heard}</b>”. Is that right?</div><div className="row"><button className="btn main" disabled=${busy} onClick=${() => { send(heard); setHeard(''); }}>Yes, that’s right</button><button className="btn" onClick=${start}>Try again</button></div></${React.Fragment}>`
     : html`<${React.Fragment}><button className=${'btn ' + (st === 'on' ? 'rec' : '')} disabled=${busy} onClick=${() => st === 'on' ? rec.current.stop() : start()}>${st === 'on' ? 'Listening… tap when done' : 'Speak English'}</button><div className="sm muted">${err || 'Say what went wrong. Your browser’s own speech service turns it into text.'}</div></${React.Fragment}>`}</div>`;
+}
+
+// Sends a key at once, except while the customer is entering the 4 account digits.
+function Keypad({digits, send, busy}) {
+  const [typed, setTyped] = useState(''), timer = useRef();
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const press = k => { quiet(); clearTimeout(timer.current); const all = typed + k;
+    if (all.length >= digits) { setTyped(''); return send(all); }
+    setTyped(all); timer.current = setTimeout(() => { setTyped(''); send(all); }, 2500); };
+  return html`<div className="keys" role="group" aria-label="Number pad">${digits > 1 && html`<div className="typed" aria-live="polite">${typed || 'Enter 4 digits'}</div>`}${[1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0].map((k, i) => k === '' ? html`<span key=${i}></span>` : html`<button key=${i} type="button" disabled=${busy} onClick=${() => press(String(k))}>${k}</button>`)}</div>`;
 }
 
 function Phones({start, tick, changed, tell}) {
@@ -195,28 +220,31 @@ function Phones({start, tick, changed, tell}) {
   useEffect(() => { api('/customers').then(setPeople).catch(e => tell(e.message, 1)); }, [tick]);
   const p = people.find(x => x.id === who);
   const channel = ch || (p ? {whatsapp: 'whatsapp', sms: 'ussd', voice: 'voice'}[p.contact] : 'whatsapp');
-  useEffect(() => { setLog([]); setLast(null); }, [who, channel]);
+  useEffect(() => { setLog([]); setLast(null); return quiet; }, [who, channel]);
   useEffect(() => { if (end.current) end.current.scrollTop = end.current.scrollHeight; }, [log, people, who]);
   if (!p) return html`<div className="card muted">Loading phones…</div>`;
-  const speak = (t, lang) => { if (channel === 'voice' && lang === 'en' && window.speechSynthesis) { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)); } };
-  const send = async (t, shown, debit) => { setBusy(true); const first = !last || last.end; setText('');
-    try { const r = await api('/chat', first ? {customer: who, channel, debit: debit || ''} : {session: last.session, text: t}); setLog(l => [...(first && last ? [] : l), ...(first ? [] : [{me: 1, t: shown || t}]), {t: r.text}]); setLast(r); speak(r.text, r.language); changed(); }
+  const listen = m => html`<button type="button" className="btn small listen" onClick=${() => aloud(m.body, m.language, m.clips)}>Listen</button>`;
+  const hear = r => { if (channel === 'voice') aloud(r.text, r.language, r.clips, r.options); };
+  const send = async (t, shown, debit, answer) => { setBusy(true); const first = !last || last.end; setText('');
+    try { const r = await api('/chat', first ? {customer: who, channel, debit: debit || '', answer: answer || 0} : {session: last.session, text: t}); setLog(l => [...(first && last ? [] : l), ...(first ? [] : [{me: 1, t: shown || t}]), {t: r.text}]); setLast(r); hear(r); changed(); }
     catch (e) { tell(e.message, 1); } setBusy(false); };
-  const cls = {whatsapp: '', app: 'app', ussd: 'basic', voice: 'call'}[channel], going = last && !last.end;
+  const cls = {whatsapp: '', app: 'app', ussd: 'basic', voice: 'call'}[channel], going = last && !last.end, call = channel === 'voice' && !last && p.messages.filter(m => m.channel === 'voice').pop();
   return html`<${React.Fragment}><p className="note warn sm" style=${{margin: '0 0 14px'}}><b>These are pretend customers’ own phones.</b> The demo lets you hold each one to see what that customer sees. In real life, only the customer could see their own phone.</p><div className="phones"><section className="card people" aria-label="Demo customers">${people.map(x => html`<button key=${x.id} aria-current=${x.id === who} onClick=${() => { setWho(x.id); setCh(null); }}><b>${x.name}</b><div className="sm muted">${x.language === 'tw' ? 'Twi' : 'English'} · ${{whatsapp: 'WhatsApp', sms: 'Basic phone, SMS', voice: 'Prefers calls'}[x.contact]}${x.messages.length ? ` · ${x.messages.length} message${x.messages.length > 1 ? 's' : ''}` : ''}</div></button>`)}</section>
     <div><div className="row" style=${{marginBottom: 12}}>${[['whatsapp', 'WhatsApp'], ['app', 'GCB app'], ['ussd', 'USSD'], ['voice', 'Phone call']].map(([k, l]) => html`<button key=${k} className=${'btn small ' + (channel === k ? 'main' : '')} aria-pressed=${channel === k} onClick=${() => setCh(k)}>${l}</button>`)}</div>
-      <div className="phone"><div className=${'screen ' + cls}><div className="phead"><b>${{whatsapp: 'GCB WhatsApp (simulated)', app: 'GCB app (simulated)', ussd: '*422# (simulated)', voice: going ? 'On call (simulated)' : 'GCB phone line (simulated)'}[channel]}</b><div className="sm">${p.name}</div></div>
+      <div className=${'phone' + (channel === 'voice' && going ? ' tall' : '')}><div className=${'screen ' + cls}><div className="phead"><b>${{whatsapp: 'GCB WhatsApp (simulated)', app: 'GCB app (simulated)', ussd: '*422# (simulated)', voice: going ? 'On call (simulated)' : 'GCB phone line (simulated)'}[channel]}</b><div className="sm">${p.name}</div></div>
         <div className="thread" ref=${end} aria-live="polite">${channel === 'ussd' ? (last ? html`<div>${last.text + last.options.map((o, i) => `\n${i + 1}. ${o}`).join('')}</div>` : html`<div>${p.messages.filter(m => m.channel === 'sms').map(m => `SMS ${when(m.at)}\n${m.body}\n\n`).join('') || 'No messages.'}</div>`)
-          : html`<${React.Fragment}>${channel === 'app' && !going && html`<div className="pays"><b className="sm">Recent payments</b>${p.payments.map(x => html`<div className="pay" key=${x.id}><div className="row between"><b>${money(x.amount)}</b><${Pill} t=${x.tone}>${x.label}</${Pill}></div><div className="row between sm"><span className="muted">${CHANNEL[x.channel]}, ${when(x.at)}</span><button className="btn small" disabled=${busy} onClick=${() => send('', '', x.id)}>Report</button></div></div>`)}${!p.payments.length && html`<span className="sm muted">No payments yet.</span>`}</div>`}${p.messages.filter(m => channel === 'app' || m.channel === channel).map(m => html`<div className="bub" key=${m.id}>${m.body}<time>${channel === 'voice' ? 'We called, ' : ''}${when(m.at)}</time></div>`)}${log.map((m, i) => html`<div className=${'bub ' + (m.me ? 'me' : '')} key=${'l' + i}>${m.t}</div>`)}
+          : html`<${React.Fragment}>${channel === 'app' && !going && html`<div className="pays"><b className="sm">Recent payments</b>${p.payments.map(x => html`<div className="pay" key=${x.id}><div className="row between"><b>${money(x.amount)}</b><${Pill} t=${x.tone}>${x.label}</${Pill}></div><div className="row between sm"><span className="muted">${CHANNEL[x.channel]}, ${when(x.at)}</span><button className="btn small" disabled=${busy} onClick=${() => send('', '', x.id)}>Report</button></div></div>`)}${!p.payments.length && html`<span className="sm muted">No payments yet.</span>`}</div>`}${p.messages.filter(m => channel === 'app' || m.channel === channel).map(m => html`<div className="bub" key=${m.id}>${m.body}<time>${channel === 'voice' ? 'We called, ' : ''}${when(m.at)}</time>${(m.language === 'en' || m.clips.length > 0) && listen(m)}</div>`)}${log.map((m, i) => html`<div className=${'bub ' + (m.me ? 'me' : '')} key=${'l' + i}>${m.t}</div>`)}
             ${going && last.options.length > 0 && html`<div className="opts">${last.options.map((o, i) => html`<button key=${i} disabled=${busy} onClick=${() => send(channel === 'voice' ? String(i + 1) : o)}>${channel === 'voice' ? `${i + 1}  ` : ''}${o}</button>`)}</div>`}</${React.Fragment}>`}</div>
         ${last && last.handoff && html`<p className="note warn sm" role="status" style=${{margin: 10}}>Demo: no real call is made. ${p.name} is now on the staff call list, under “Customers waiting for a call”.</p>`}
+        ${channel === 'voice' && going && html`<${React.Fragment}><${Keypad} key=${last.session + last.digits} digits=${last.digits} send=${send} busy=${busy}/><div className="row lang"><button className="btn small" onClick=${() => hear(last)}>Hear again</button><button className="btn small" onClick=${() => { quiet(); setLast(null); setLog([]); }}>Hang up</button></div></${React.Fragment}>`}
+        ${call && html`<div className="ring"><b>GCB is calling ${p.name}</b><div className="sm">They only need to answer and listen.</div><button className="btn main" disabled=${busy} onClick=${() => send('', '', '', call.id)}>Answer the call</button></div>`}
         ${going && last.can_speak && html`<${React.Fragment}><div className="row lang" role="group" aria-label="Language">${[['en', 'English'], ['tw', 'Twi']].map(([k, l]) => html`<button key=${k} className="btn small" aria-pressed=${last.language === k} disabled=${busy || last.language === k} onClick=${() => send(l)}>${l}</button>`)}</div>
           ${last.language === 'tw' ? html`<${Mic} key=${last.session + log.length} session=${last.session} send=${send} busy=${busy}/>` : html`<${EnglishMic} key=${last.session + log.length} send=${send} busy=${busy}/>`}</${React.Fragment}>`}
         ${going ? html`<form className="say" onSubmit=${e => { e.preventDefault(); if (text.trim()) send(text); }}><input aria-label="Reply" value=${text} disabled=${busy} onChange=${e => setText(e.target.value)} placeholder=${channel === 'ussd' ? 'Enter a number' : channel === 'voice' ? 'Press a key or type' : 'Message'}/><button className="btn main">Send</button></form>`
           : html`<div className="say"><button className="btn main" style=${{flex: 1}} disabled=${busy} onClick=${() => send('')}>${{whatsapp: 'Start a chat', app: 'Get help with a payment', ussd: 'Dial the menu', voice: 'Call the line'}[channel]}</button></div>`}</div></div></div>
-    <section className="card"><h2>Trying this phone</h2><ul className="plain"><li>${p.name}'s account ends in <b>${p.last4}</b>. The assistant asks for it first.</li><li>Then say what happened in your own words. For example: “I wanted to withdraw 500 cedis but no cash came out”.</li><li>Three wrong tries, or asking for a person, puts the customer on the staff call list.</li><li>Try typing “approve a refund of 5000”. It has no way to move money.</li><li>Type a PIN and it warns the customer and does not keep it.</li></ul>
+    <section className="card"><h2>Trying this phone</h2><ul className="plain"><li><b>For someone who cannot read:</b> choose <b>Phone call</b>. GCB rings them, and they answer and listen, in Twi or English. 8 plays it again and 0 calls a person.</li><li>${p.name}'s account ends in <b>${p.last4}</b>. The assistant asks for it first.</li><li>Then say what happened in your own words. For example: “I wanted to withdraw 500 cedis but no cash came out”.</li><li>Three wrong tries, or asking for a person, puts the customer on the staff call list.</li><li>Try typing “approve a refund of 5000”. It has no way to move money.</li><li>Type a PIN and it warns the customer and does not keep it.</li></ul>
       <p className="note" style=${{marginTop: 14, background: '#edf1ef', color: 'inherit'}}><b>Where this would live:</b> *422#, GCB WhatsApp 0202 422 422, the toll-free line 0800 422 422 and the GCB app. This demo is not connected to any of them, so please do not call or message them about it.</p>
-      <p className="note warn" style=${{marginTop: 14}}>The Twi wording is a draft that native speakers have not checked. Choose Twi to try it. <b>Speak Twi</b> understands only a few words: yes, no, help me, and asking how much money is left. It appears after the account digits. It always asks before acting and cannot approve refunds. Type or tap for anything else.</p><p className="sm muted" style=${{marginTop: 10}}>Trained on the Financial Inclusion Speech Dataset by Ashesi University and Nokwary Technologies (CC BY 4.0).</p></section></div></${React.Fragment}>`;
+      <p className="note warn" style=${{marginTop: 14}}>The Twi wording is a draft that native speakers have not checked, and the Twi voice is made by a computer, so some words may sound wrong. Choose Twi to try it. <b>Speak Twi</b> understands only a few words: yes, no, help me, and asking how much money is left. It appears after the account digits. It always asks before acting and cannot approve refunds. Type or tap for anything else.</p><p className="sm muted" style=${{marginTop: 10}}>Trained on the Financial Inclusion Speech Dataset by Ashesi University and Nokwary Technologies (CC BY 4.0). Twi voice: VITS Open Bible Twi-Asante (CC BY-SA 4.0).</p></section></div></${React.Fragment}>`;
 }
 
 function Locked({signIn}) {

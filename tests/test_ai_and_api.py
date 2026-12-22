@@ -514,3 +514,45 @@ def test_visitors_see_totals_but_no_bank_records():
     assert o["queue"] == o["callbacks"] == o["shared"] == o["hotspots"] == []
     assert c.get("/openapi.json").status_code == 404
     seen = as_["agent"].get("/api/overview").json(); assert seen["queue"] and seen["shared"] and seen["hotspots"]
+
+
+# ---------- calls that speak Twi ----------
+def test_every_twi_phrase_a_caller_can_hear_has_a_recording():
+    from tbengine import speak
+    words = speak.everything()
+    assert [w for w in words if speak.name(w) not in speak.CLIPS] == []
+    assert speak.CLIPS == {speak.name(w) for w in words}                    # and none is left over
+    assert all((speak.FOLDER / f).stat().st_size > 1500 for f in speak.CLIPS)
+
+
+def test_amounts_and_times_are_said_in_twi_words():
+    from tbengine.speak import clips, pieces
+    assert pieces("GHS 1,250.50 22/12 13:05 Ref TB-0012.") == ["sidi", "apem", "ahanu", "aduonum", "ne pɛsewa", "aduonum", "ɛda a ɛtɔ so aduonu mmienu", "awia dɔnko", "apa ho simma", "enum"]
+    assert pieces("GHS 20,000") == ["sidi", "mpem", "aduonu"] and pieces("GHS 0.05") == ["sidi", "siro", "ne pɛsewa", "enum"]
+    assert pieces("GHS 2,000,000") is None and clips("GHS 2,000,000") == [] and clips("Saa nsɛm yi nni hɔ da") == []        # never half a message
+    for n in range(1, 100_000, 37):
+        assert clips(f"GHS {n:,}")
+
+
+def test_a_customer_who_cannot_read_only_has_to_answer_and_listen():
+    c.post("/api/reset"); start_story("yaw")
+    m = [m for m in next(x for x in c.get("/api/customers").json() if x["id"] == "C0001")["messages"] if m["channel"] == "voice"][-1]
+    r = c.post("/api/chat", json={"customer": "C0001", "channel": "voice", "answer": m["id"]}).json()
+    assert m["clips"] and r["clips"][:len(m["clips"])] == m["clips"] and r["language"] == "tw" and r["options"] == [] and not r["end"]
+    for key in ("8", "4"):
+        assert say(r, key) == r                                             # any slip simply plays it again
+    assert not web.world.engine.callbacks
+    end = say(r, "0"); assert end["end"] and end["handoff"] and end["clips"] and web.world.engine.callbacks[-1]["customer"] == "C0001"
+    other = c.post("/api/chat", json={"customer": "C0000", "channel": "voice", "answer": m["id"]}).json()
+    assert other["digits"] == 4 and "300" not in other["text"]              # nobody can pick up someone else's call
+
+
+def test_calling_in_reads_out_every_choice_and_switches_language():
+    c.post("/api/reset"); start_story("yaw")
+    r = c.post("/api/chat", json={"customer": "C0001", "channel": "voice"}).json(); assert r["clips"] and r["digits"] == 4
+    en = say(r, "9"); assert en["language"] == "en" and en["clips"] == [] and "press 9" in say(r, "8")["text"]
+    assert say(r, "9")["language"] == "tw"
+    r = say(r, "8820"); assert r["options"] and r["clips"] and say(r, "8") == r
+    for key in ("1", "1", "3"):                                              # the case, then why it is urgent, then food
+        r = say(r, key); assert r["clips"], r["text"]
+    assert chat("C0007", "9934", "whatsapp")["clips"] == []

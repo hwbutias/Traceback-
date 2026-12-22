@@ -44,6 +44,8 @@ Before Twi speech goes live: at least 90% of amounts, dates and yes/no answers u
 
 **In the app:** voice works only after the account check, never acts until the customer confirms what was heard, and leads to the same assistant as typing, which cannot move money. Recordings are read in memory and not stored. See [the speech test](../speech/README.md).
 
+**When GCB rings the customer:** whoever answers hears what the SMS would say: the kind of payment, the amount and the time. It does not ask for account digits, because that would shut out people who cannot read. It never says an account number, a balance or a PIN, and it cannot take an instruction: 8 plays it again and 0 calls a person. GCB must decide whether this is acceptable on shared phones. Calling in still needs the last 4 digits.
+
 ## Personal data
 
 The repository holds no real data and `.gitignore` blocks data files. Synthetic phone numbers use the placeholder prefix 099. Real data would fall under the Data Protection Act, 2012 (Act 843), and needs individual staff accounts, restricted viewing and encryption that this prototype does not have.

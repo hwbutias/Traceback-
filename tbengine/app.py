@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from . import hotspots
 from .ai import CaseClassifier, GeminiReader, LocalReader
 from .assistant import Assistant, stage_of
+from .speak import clips
 from .voice import MAX_BYTES, BadAudio, TwiCommands
 from .auth import COOKIE, SESSION_SECONDS, STAFF, Staff, TooMany
 from .brief import shorten, write as write_brief
@@ -203,6 +204,7 @@ class Chat(BaseModel):
     channel: Literal["whatsapp", "app", "ussd", "voice"] = "whatsapp"
     text: str = Field("", max_length=500)
     debit: str = Field("", max_length=20)
+    answer: int = 0                # the voice message a customer picks up
 
 
 def brief(c):
@@ -472,7 +474,7 @@ def report(role: str = Depends(signed_in)):
 def customers():
     with world.lock:
         return [{"id": c.id, "name": c.name, "language": c.language, "contact": c.contact, "last4": c.account[-4:],
-                 "messages": world.store.get_messages(customer=c.id), "payments": payments(c.id)} for c in (world.engine.customers[x.id] for x in CAST)]
+                 "messages": [{**m, "clips": clips(m["body"]) if m["language"] == "tw" else []} for m in world.store.get_messages(customer=c.id)], "payments": payments(c.id)} for c in (world.engine.customers[x.id] for x in CAST)]
 
 
 @app.post("/api/voice/{session}")
@@ -502,7 +504,7 @@ def chat(c: Chat):
         if not c.session:
             if c.customer not in world.engine.customers:
                 raise HTTPException(404, "No such customer")
-            return world.assistant.start(c.customer, c.channel, world.sim.now, c.debit)
+            return world.assistant.start(c.customer, c.channel, world.sim.now, c.debit, c.answer)
         own = world.assistant.own_words(c.session, c.text)
     # Asked outside the lock, so a slow reply from Gemini never holds up the case engine.
     meaning = understand(c.text, world.reader if world.reader.on else None) if own else None
