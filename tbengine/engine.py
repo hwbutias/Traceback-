@@ -99,6 +99,7 @@ class Engine:
             for c in list(self.cases.values()):
                 if not c.open:
                     continue
+                self._new_warnings(c, now)
                 self._prioritise(c, now)
                 self._watch_pickup(c, now)
                 if c.status == "auto_pending" and c.execute_at <= now:
@@ -231,6 +232,18 @@ class Engine:
         c.risk = min(100, sum(pts[k] for k, _ in scored))
         c.flags = [text for _, text in scored] + always
         c.needs_review = bool(always) or c.risk >= self.rules.risk_review_from or (self.rules.any_warning_needs_person and bool(scored))
+
+    def _new_warnings(self, c: Case, now) -> list[str]:
+        """A later payment can bring a warning after the case was opened, so staff must not see an old score."""
+        if c.alarm or c.debit.id in self.refunded:       # an alarm keeps its own flag until a supervisor reviews it
+            return []
+        before = set(c.flags)
+        self._assess_risk(c)
+        new = [f for f in c.flags if f not in before]
+        if new:
+            self._note(c, now, SYSTEM, "new_warning", "; ".join(new), risk=c.risk)
+            self._save(c)
+        return new
 
     def _charged_before(self, d):
         """An earlier transfer of the same amount to the same person that did go through."""
@@ -415,6 +428,10 @@ class Engine:
             raise NotAllowed("Shadow mode only recommends. No refunds can be posted.")
         if c.type != REAL_FAILURE:
             raise NotAllowed("Only a confirmed failure can be refunded.")
+        with self.store.tx():
+            new = self._new_warnings(c, now)
+        if new:
+            raise NotAllowed("A new warning has appeared: " + "; ".join(new) + ". Look at it, then approve again if you still agree.")
         with self.store.tx():
             checks = self.money_checks(c, now, automatic=False, role=role, who=staff)
             bad = [f"{k['name']} ({k['detail']})" for k in checks if not k["ok"]]

@@ -27,7 +27,7 @@ Someone who cannot finish a case leaves it for a colleague in the same role, wit
 
 Staff can look back at cases they worked on, but only the person whose turn it is can act. A large refund cannot be handed down to an officer, even by the manager.
 
-**Warning points:** card used at another terminal within 10 minutes, 40; three or more cases in 90 days, 20; a phone the customer has not used before, 15. Any warning sends the case to a person. GCB can choose to send only scores of 40 or more (`any_warning_needs_person`). A possible double debit or a customer report always goes to a person. Points never refuse a claim. We check for a new phone, not a new location.
+**Warning points:** card used at another terminal within 10 minutes, 40; three or more cases in 90 days, 20; a phone the customer has not used before, 15. Any warning sends the case to a person. GCB can choose to send only scores of 40 or more (`any_warning_needs_person`). A possible double debit or a customer report always goes to a person. Points never refuse a claim. The score is worked out again each time the clock moves. If a new warning appears while someone is deciding, their approval is stopped once so that they can read it. We check for a new phone, not a new location.
 
 **High-priority cases** (60 or more) that need a person must be taken by a named person within an hour, or the case is marked and sent to the supervisor.
 

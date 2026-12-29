@@ -202,6 +202,28 @@ def test_card_working_elsewhere_blocks_automatic_refund(w):
     assert w.case(d).status == "awaiting_approval" and w.case(d).flags
 
 
+def _card_used_elsewhere_later(w):
+    o = w.debit(amount=20000, at=T0 + timedelta(minutes=8), terminal="ATM-2")
+    w.ev(o, "switch", "RC=00", mins=4); w.ev(o, "proof", "DISP-OK 1 NOTES TAKEN", mins=4)
+
+
+def test_a_warning_that_comes_later_reaches_staff_who_are_deciding(w):
+    d = w.fail(amount=80000); assert w.case(d).status == "awaiting_approval" and w.case(d).risk == 0
+    _card_used_elsewhere_later(w); w.at(14); w.at(15); c = w.case(d)
+    assert (c.risk, c.needs_review) == (40, True) and c.flags
+    assert str(w.e.store.get_audit(limit=10**6)).count("new_warning") == 1       # logged once, not on every tick
+
+
+def test_a_warning_nobody_has_seen_stops_the_approval_once(w):
+    d = w.fail(amount=80000); w.at(31); c = w.case(d)
+    o = w.debit(amount=20000, at=T0 + timedelta(minutes=8), terminal="ATM-2"); w.e.completed.add(o.id)     # arrives between two ticks
+    with pytest.raises(NotAllowed, match="new warning"):
+        w.e.approve(c.id, "ann", "officer", w.now)
+    assert not w.e.store.all_reversals()
+    w.e.approve(c.id, "ann", "officer", w.now, "Seen, still a real failure")
+    assert len(w.e.store.all_reversals()) == 1
+
+
 @pytest.mark.parametrize("mode", ["shadow", "staff_approval"])
 def test_modes_without_automatic_refunds(mode):
     w = World(mode=mode); d = w.fail(); w.at(60); c = w.case(d)
