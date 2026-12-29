@@ -74,3 +74,11 @@ code{font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywher
 .ring{margin:10px;padding:14px;border-radius:12px;background:#f2b632;color:#143a31;display:grid;gap:8px;text-align:center}.listen{display:block;margin-top:8px}
 .phone.tall{height:820px}.call .btn:not(.main):not(.rec){color:var(--ink)}.call .say .btn.main{background:#fff;color:var(--deep)}.call .lang{padding:4px 14px}
 main textarea{width:100%;box-sizing:border-box;margin:4px 0 8px}
+.intro{background:var(--deep);color:#fff;padding:34px 24px 30px}.intro .wrap{max-width:1272px;margin:0 auto;display:grid;gap:18px}.intro h1{font-size:clamp(30px,4.4vw,52px);line-height:1.08}.intro .lead{font-size:clamp(17px,1.7vw,21px);max-width:60ch;margin-top:10px;color:#dcebe5}.intro .what{font-size:18px;font-weight:600}.intro .sm{color:#cfe0da;flex:1;min-width:240px}
+.pick{border:1px solid #7fa79a;background:none;color:#fff;border-radius:99px;padding:9px 18px;min-height:44px;cursor:pointer;font-weight:600}.pick[aria-pressed=true]{background:#fff;color:var(--deep);border-color:#fff}
+.btn.gold{background:var(--gold);border-color:var(--gold);color:var(--ink);min-height:44px;padding:9px 20px;font-weight:700}.btn.gold:hover{background:#ffcb58}
+.twice{display:grid;grid-template-columns:1fr 1fr;gap:16px}.twice article{border-radius:14px;padding:18px 20px;color:var(--ink);background:#fff;display:grid;gap:10px;align-content:start}.twice .off{background:var(--failbg)}.twice .on{background:var(--goodbg)}
+.twice ul{list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:16px}.twice li{display:flex;gap:10px;min-height:26px}.twice .on b{flex:0 0 58px;font-variant-numeric:tabular-nums;color:var(--good)}.twice li,.twice .end{visibility:hidden}.twice .in{visibility:visible}
+.twice .end{font-size:clamp(19px,2vw,25px);font-weight:750;letter-spacing:-.02em;line-height:1.25}.twice .off .end{color:var(--fail)}.twice .on .end{color:var(--good)}
+@media(max-width:640px){.intro{padding:22px 14px 20px}.intro .wrap{gap:14px}.twice{grid-template-columns:1fr;gap:10px}.twice article{padding:14px 16px;gap:8px}.twice ul{font-size:15px;gap:5px}.pick{padding:8px 14px}}
+@media(prefers-reduced-motion:no-preference){.twice .in{animation:step .35s ease-out}@keyframes step{from{opacity:0;transform:translateY(6px)}}}

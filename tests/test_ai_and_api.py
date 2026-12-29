@@ -1,6 +1,9 @@
 import io
 import json
+import re
 import wave
+from datetime import datetime
+from pathlib import Path
 
 import httpx
 import numpy as np
@@ -702,3 +705,24 @@ def test_calling_in_reads_out_every_choice_and_switches_language():
 def test_the_browser_may_play_the_clips_and_the_server_has_them():
     r = c.get("/web/twi/" + sorted(__import__("tbengine.speak", fromlist=["x"]).CLIPS)[0]); assert r.status_code == 200 and r.headers["content-type"].startswith("audio/")
     assert "media-src 'self' blob: data:" in c.get("/").headers["content-security-policy"]
+
+
+def test_the_opening_comparison_matches_the_engine():
+    """The first screen tells visitors how fast each story goes. Those minutes must be what the engine really does."""
+    js = (Path(web.__file__).parent / "web" / "app.js").read_text()
+    shown = {k: (int(told), int(back or 0)) for k, told, back in re.findall(r"key: '(\w+)', tab.*?told: (\d+)(?:, back: (\d+))?}", js, re.S)}
+    assert set(shown) == {"kwame", "akosua", "ama"}
+    for key, (told, back) in shown.items():
+        c.post("/api/reset"); cid = start_story(key)["case"]; k = web.world.engine.cases[cid]
+        mins = lambda at: (at - k.debit.at).total_seconds() / 60
+        sent = as_["manager"].get(f"/api/cases/{cid}").json()["messages"]
+        told_at = min(datetime.fromisoformat(m["at"]) for m in sent)
+        assert told - 1 <= mins(told_at) <= told, (key, mins(told_at))
+        if key == "akosua":                 # the shop was paid: proof to both sides, no refund
+            assert k.resolution == "proof_sent" and {m["stage"] for m in sent} == {"proof", "merchant_proof"}
+        else:
+            assert web.world.engine.rules.auto_wait_minutes == back
+        if key == "ama":                    # returned by rules after the wait, with nobody signed in
+            assert mins(k.execute_at) == back
+            c.post("/api/clock", json={"minutes": back})
+            assert k.status == "resolved" and k.refund_due == 50000

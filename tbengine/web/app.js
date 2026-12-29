@@ -34,10 +34,37 @@ function Flow({rows}) {
     <div className="row sm">${kinds.map(([k, c]) => html`<span key=${k} className="row" style=${{gap: 5}}><i style=${{width: 10, height: 10, background: c, borderRadius: 2}}></i>${TYPE[k]}</span>`)}</div></div>`;
 }
 
+// What a first-time visitor sees: one payment, with and without TraceBack. The minutes come from the engine
+// and are checked by test_the_opening_comparison_matches_the_engine. The left side is our assumption.
+const TWICE = [
+  {key: 'kwame', tab: 'Transfer', what: 'Kwame sends GHS 200 to a wallet. He is debited, but the wallet gets nothing.',
+    off: ['Nobody tells Kwame', 'He notices, then has to complain', 'Staff ask each company for its record'], offEnd: h => `About ${h} hours before the money is back`,
+    on: [[15, 'Kwame gets a message: GCB is already checking'], [15, 'AI explains the wallet’s reply. An officer confirms it'], [30, 'The safety wait ends. A supervisor can approve']], onEnd: 'GHS 200 goes back, once', told: 15, back: 30},
+  {key: 'akosua', tab: 'Shop payment', what: 'Akosua pays GHS 350 by card. The machine says failed, but she is debited.',
+    off: ['The shop asks her to pay again', 'She pays twice, then has to complain', 'Staff ask the shop’s bank for its record'], offEnd: h => `About ${h} hours before it is sorted out`,
+    on: [[20, 'The shop’s bank says the shop was paid'], [20, 'Akosua gets proof to show the shop'], [20, 'The shop is told too']], onEnd: 'She does not pay twice', told: 20},
+  {key: 'ama', tab: 'ATM', what: 'Ama asks an ATM for GHS 500. She is debited, but no cash comes out.',
+    off: ['Nobody tells Ama', 'She notices, then has to complain', 'Staff check the ATM’s record by hand'], offEnd: h => `About ${h} hours before the money is back`,
+    on: [[10, 'The ATM’s own record shows the fault'], [10, 'Ama gets a message: her refund is coming'], [30, 'The safety wait ends and every check passes']], onEnd: 'GHS 500 goes back, once', told: 10, back: 30}];
+
+function Intro({o, play, busy, phone}) {
+  const [i, setI] = useState(0), [n, setN] = useState(4), x = TWICE[i], story = o.stories.find(s => s.key === x.key), hours = Math.round(o.scores.manual_hours || 0);
+  useEffect(() => { if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; setN(0); let k = 0; const t = setInterval(() => { setN(++k); if (k > 3) clearInterval(t); }, 900); return () => clearInterval(t); }, [i]);
+  const line = (k, time, text) => html`<li key=${k} className=${n > k ? 'in' : ''}>${time && html`<b>${time}</b>`}<span>${text}</span></li>`;
+  return html`<section className="intro" aria-labelledby="intro"><div className="wrap">
+    <div><h1 id="intro">Debited, but nothing arrived?</h1><p className="lead">TraceBack finds the failed payment, tells the customer first, and helps GCB return the money safely.</p></div>
+    <div className="row" role="group" aria-label="Choose a payment">${TWICE.map((t, k) => html`<button key=${t.key} className="pick" aria-pressed=${k === i} onClick=${() => setI(k)}>${t.tab}</button>`)}</div>
+    <p className="what">${x.what}</p>
+    <div className="twice"><article className="off"><h2>Without TraceBack</h2><ul>${x.off.map((t, k) => line(k, '', t))}</ul><p className=${'end ' + (n > 3 ? 'in' : '')}>${hours ? x.offEnd(hours) : 'The customer has to wait'}</p></article>
+      <article className="on"><h2>With TraceBack</h2><ul>${x.on.map(([m, t], k) => line(k, m + ' min', t))}</ul><p className=${'end ' + (n > 3 ? 'in' : '')}>${x.onEnd}</p></article></div>
+    <div className="row"><button className="btn gold" disabled=${busy || !story} onClick=${() => story.played ? phone(story.customer) : play(story)}>See it on ${x.what.split(' ')[0]}’s phone</button>
+      <span className="sm">Prototype on made-up payments. The left side is our assumption, until GCB gives its real times. The right side comes from this demo.</span></div></div></section>`;
+}
+
 function Overview({o, open, play, busy, phone, me, called}) {
   return html`<${React.Fragment}>
     ${o.callbacks.length > 0 && html`<section className="card"><h2>Customers waiting for a call</h2><div className="stack" style=${{marginTop: 10}}>${o.callbacks.map(b => html`<${CallBack} key=${b.id} b=${b} me=${me} act=${called} open=${open}/>`)}</div></section>`}
-    <h1 className="sr">Overview</h1>
+    ${me.role && html`<h1 className="sr">Overview</h1>`}
     ${me.role && me.role !== 'manager' && html`<section className="card"><h2>Your work</h2><p>${me.role === 'agent' ? (o.callbacks.length ? `${o.callbacks.length} ${o.callbacks.length === 1 ? 'customer is' : 'customers are'} waiting for a call.` : 'No customer is waiting for a call.') : o.yours ? `${o.yours} ${o.yours === 1 ? 'case is' : 'cases are'} with you. ${o.yours_new} not started${o.yours_left ? `, ${o.yours_left} left unfinished` : ''}${o.yours_late ? `, ${o.yours_late} late` : ''}.` : 'Nothing is waiting for you.'}</p><p className="sm muted">You see only the work that is with you, and what you have already done.</p>${me.role !== 'agent' && o.yours > 0 && html`<button className="btn main" style=${{marginTop: 10}} onClick=${() => open(null)}>Open my work</button>`}</section>`}
     ${o.alarms > 0 && html`<div className="note" role="alert"><b>${o.alarms} refund ${o.alarms === 1 ? 'alarm needs' : 'alarms need'} a supervisor.</b> A later record says the money may have been returned twice. See “Help these customers first” below.</div>`}
     <section className="card kpis" aria-label="Key figures">
@@ -389,9 +416,10 @@ function App() {
   return html`<${React.Fragment}><header className="top"><div className="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M23 22a9 9 0 1 0-14-10M8 6v7h7" fill="none" stroke="#f2b632" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"/></svg>TraceBack</div>
       <nav className="nav" aria-label="Main">${[['overview', 'Overview'], ...(me && me.role === 'manager' ? [['team', 'Team']] : []), ['cases', me && me.role && me.role !== 'manager' ? 'My work' : 'Cases'], ['phones', 'Customer phones'], ...(!me || !me.role || me.role === 'manager' ? [['audit', 'Audit log'], ['report', 'Report']] : []), ['results', 'Results']].map(([k, l]) => html`<button key=${k} aria-current=${page === k ? 'page' : undefined} onClick=${() => { if (k === 'cases') { setSel(null); setVisit(n => n + 1); } go(k); }}>${l}</button>`)}</nav>
       <div className="who">${!me ? null : me.role ? html`<${React.Fragment}><b>${me.name}</b><button className="btn small" onClick=${() => run(async () => { await api('/signout', {}); setSel(null); go('overview'); tell('Signed out.'); })}>Sign out</button></${React.Fragment}>` : html`<button className="btn small" onClick=${signIn}>Staff sign in</button>`}</div></header>
+    ${o && me && !me.role && page === 'overview' && html`<${Intro} o=${o} play=${play} busy=${busy} phone=${phone}/>`}
     ${o && html`<section className="clock" aria-label="Demo controls"><span>Simulated time <b>${when(o.now)}</b></span><span className="row">${[[30, '+30 min'], [120, '+2 h'], [1440, '+1 day']].map(([m, l]) => html`<button key=${m} className="btn small" disabled=${busy} onClick=${() => jump(m)}>${l}</button>`)}<button className="btn small" disabled=${busy} onClick=${() => run(async () => { setResetting(true); try { await api('/reset', {}); setSel(null); go('overview'); tell('The demo is ready.'); } finally { setResetting(false); } })}>${resetting ? 'Resetting, about 15 seconds…' : 'Reset demo'}</button></span>
       <label>Mode <select value=${o.mode} disabled=${busy || !me || me.role !== 'supervisor'} title=${me && me.role === 'supervisor' ? '' : 'Only a supervisor can change this'} onChange=${e => { const v = e.target.value; run(() => api('/mode', {mode: v})); }}><option value="shadow">Shadow: recommend only</option><option value="staff_approval">Staff approve every refund</option><option value="auto">Automatic within limits</option></select></label><span className="syn">Synthetic data. Refunds are simulated.</span></section>`}
-    ${o && me && !me.role && page === 'overview' && html`<section className="look" aria-label="Visitor note"><b>You are visiting.</b> Play a story and see what the customer gets. Cases, the audit log and the report are for signed-in staff.</section>`}
+    ${o && me && !me.role && page === 'overview' && html`<section className="look" aria-label="Visitor note"><b>You are visiting.</b> Play any story below and see what the customer gets. Cases, the audit log and the report are for signed-in staff.</section>`}
     <main>${!o || !me ? html`<div className="card muted" role="status">${down ? "TraceBack is not answering yet. It may be waking up, which can take a minute. Trying again…" : "Starting TraceBack…"}</div>` : page === 'overview' ? html`<${Overview} o=${o} open=${open} play=${play} busy=${busy} phone=${phone} me=${me} called=${(b, note) => run(async () => { await api(`/callbacks/${b.id}/done`, {note}); tell('Saved to the audit log.'); })}/>` : ['cases', 'audit', 'report', 'team'].includes(page) && !me.role ? html`<${Locked} signIn=${signIn}/>` : page === 'cases' ? html`<${Cases} key=${'c' + visit} sel=${sel} setSel=${setSel} me=${me} tick=${tick} changed=${changed} tell=${tell} signIn=${signIn}/>` : page === 'phones' ? html`<${Phones} start=${cust} tick=${tick} changed=${changed} tell=${tell}/>` : page === 'team' ? html`<${Team} tick=${tick} tell=${tell} open=${open}/>` : page === 'audit' ? html`<${Audit} tick=${tick} tell=${tell}/>` : page === 'report' ? html`<${Report} tell=${tell}/>` : html`<${Results} tell=${tell}/>`}</main>
     ${door && html`<${SignIn} close=${() => setDoor(false)} done=${m => { setMe(m); setDoor(false); setSel(null); go(m.role === 'manager' ? 'team' : 'overview'); tell('Signed in as ' + m.name + '.'); changed(); }}/>`}
     ${toast && html`<div role="status" className=${'toast note ' + (toast.bad ? '' : 'ok')}>${toast.t}</div>`}</${React.Fragment}>`;
