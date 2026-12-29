@@ -133,6 +133,9 @@ class Engine:
             elif case:
                 if case.open:
                     self._bank_returned(case, back[-1], now)
+                elif case.resolution in ("proof_sent", "declined"):
+                    self._raise_alarm(case, now, "Bank returned the money after this case was closed",
+                                      "The bank returned money that this case said was not owed. A supervisor must review.")
             else:
                 self.completed.add(d.id)
             return
@@ -643,22 +646,20 @@ class Engine:
         self._note(c, now, by, "case_closed", text or how.replace("_", " "))
         self._save(c)
 
-    def _reopen_after_refund(self, c, now):
-        flag = "Delivery confirmed after refund"
-        if flag not in c.flags:
-            c.flags.append(flag)
-            c.alarm = flag
-            self._note(c, now, SYSTEM, "alarm", "A record now says this payment was delivered, after it was refunded. "
-                                                "A supervisor must review.")
-            self._save(c)
-
-    def _alarm_double(self, c, now):
-        flag = "Bank undo arrived after our refund"
+    def _raise_alarm(self, c, now, flag, text):
+        """Once per case and kind. It stays with a supervisor until they write down what was done."""
         if c and flag not in c.flags:
             c.flags.append(flag)
             c.alarm = flag
-            self._note(c, now, SYSTEM, "alarm", "Possible double refund. A supervisor must review.")
+            self._note(c, now, SYSTEM, "alarm", text)
             self._save(c)
+
+    def _reopen_after_refund(self, c, now):
+        self._raise_alarm(c, now, "Delivery confirmed after refund",
+                          "A record now says this payment was delivered, after it was refunded. A supervisor must review.")
+
+    def _alarm_double(self, c, now):
+        self._raise_alarm(c, now, "Bank undo arrived after our refund", "Possible double refund. A supervisor must review.")
 
     # ---------- records ----------
     def _message(self, c, stage, now):

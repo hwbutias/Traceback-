@@ -546,6 +546,20 @@ def test_late_work_goes_up_and_stays_up_once_the_supervisor_takes_it():
     assert e.desk(case(open=False)) == "" and e.desk(case(open=False, alarm="x")) == "supervisor"
 
 
+@pytest.mark.parametrize("how", ["proof_sent", "declined"])
+def test_money_the_bank_returns_on_a_closed_case_reaches_a_supervisor(w, how):
+    if how == "declined":
+        d = w.fail(amount=80000); w.at(31); w.e.reject(w.case(d).id, "ann", "officer", w.now, "No failure found")
+    else:
+        d = w.debit(); w.ev(d, "switch", "RC=91"); w.ev(d, "proof", "DISP-OK 5 NOTES TAKEN"); w.at(10)
+    c = w.case(d); assert c.resolution == how and not c.alarm
+    w.ev(d, "core", "AUTO-UNDO POSTED", mins=60); w.at(60)
+    assert c.alarm and w.e.desk(c) == "supervisor" and not w.e.store.all_reversals()
+    w.e.review_alarm(c.id, "Told core banking", "sam", "supervisor", w.now)
+    w.ev(d, "core", "AUTO-UNDO POSTED", mins=61); w.at(70)
+    assert not c.alarm                                    # the same thing is not raised twice
+
+
 def test_nobody_can_make_the_lab_pay_wrongly():
     """Runs every way a visitor can set up a payment and compares it with the written rules, worked out here separately."""
     from tbengine import lab

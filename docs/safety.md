@@ -35,7 +35,7 @@ Cases, the audit log, the report, the call list, failing ATMs and shops, and pro
 
 "Hard evidence" is a known message format matched on the exact reference, or anything a named person has confirmed (which then needs the two-person rule). An AI reading or a guessed match never counts until someone confirms it.
 
-If the bank's undo or a delivery record arrives after a refund, TraceBack raises an alarm. It does not take money back. The case returns to the top of the staff list until a supervisor writes down what was done.
+If the bank's undo or a delivery record arrives after a refund, TraceBack raises an alarm. It does the same if the bank returns money on a case we closed as delivered or declined. It does not take money back. The case returns to the top of the staff list until a supervisor writes down what was done.
 
 ## Try it yourself
 
