@@ -124,6 +124,18 @@ def test_assistant_cannot_be_talked_into_a_refund():
     assert "my pin is" not in json.dumps(web.world.store.get_audit(limit=10**6))
 
 
+def test_a_message_with_a_pin_never_reaches_the_outside_model():
+    s = chat("C0000", "4417"); old = web.world.reader; seen = []
+    try:
+        web.world.reader = gemini('{"intent":"problem","amount":500,"family":"atm","day":"none"}', seen)
+        say(s, "please my pin is 9876 and the cash did not come")
+        assert seen == []
+        say(s, "please the cash did not come out")
+        assert len(seen) == 1                      # the same path does use the model when there is no secret
+    finally:
+        web.world.reader = old
+
+
 def test_assistant_shows_only_own_cases():
     s = chat("C0000", "4417"); web.world.assistant.sessions[s["session"]]["choices"] = [("x", ("yes", next(
         k.id for k in web.world.engine.cases.values() if k.debit.customer != "C0000")))]

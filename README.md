@@ -36,6 +36,16 @@ These are not real bank results. [Full results](docs/results.json).
 
 **See it in five minutes:** follow [one complete recovery, start to finish](docs/demo-journey.md).
 
+## Questions reviewers ask
+
+| Question | Short answer | Detail |
+|---|---|---|
+| How many failures could GCB have? | Not published. If 1 in 1,000 ATM transactions fail, about 9,000 a year | [Our estimate and its limits](docs/ghana-rules.md#an-estimate-for-gcbs-atms) |
+| What stops the AI from going wrong? | Nine guardrails, with the automatic tests that check them | [Prompt guardrails](docs/safety.md#gemini-prompt-guardrails-one-by-one) |
+| How good must Twi speech be? | 90% understood, and yes mixed up with no at most 0.5% of the time. Amounts and dates have not passed, so they stay on the keypad | [Speech gate](docs/safety.md#speech-recognition-gate) |
+| What does it take to connect and look after? | About 100 days to connect and 120 days a year, by our estimate | [From prototype to GCB](docs/rollout.md) |
+| Who else does the team need? | A payment-switch engineer, a telephony mentor and a GCB contact | [People](docs/rollout.md#people) |
+
 ## Run it
 
 Needs Python 3.12 or newer.
@@ -102,7 +112,7 @@ GitHub runs all the tests on every push, with a real PostgreSQL, and checks that
 | Staff sign-in | `auth.py` | Sets who may decide a case |
 | Dashboard | `app.py`, `web/` | FastAPI and React, with no build step |
 
-See [the audit report](docs/audit-report.md), [the requirements](docs/PRD.md), [a five-minute demo journey](docs/demo-journey.md), [what we promised and what works](docs/proposal-check.md), [where our rules come from](docs/ghana-rules.md), [failure types and ownership](docs/failure-types.md) and [safety and AI guardrails](docs/safety.md).
+See [the audit report](docs/audit-report.md), [the requirements](docs/PRD.md), [a five-minute demo journey](docs/demo-journey.md), [what we promised and what works](docs/proposal-check.md), [where our rules come from](docs/ghana-rules.md), [failure types and ownership](docs/failure-types.md), [the rollout plan](docs/rollout.md) and [safety and AI guardrails](docs/safety.md).
 
 ## Known limits
 

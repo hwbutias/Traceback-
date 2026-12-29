@@ -51,11 +51,29 @@ Bank of Ghana, *Payment Systems Oversight Annual Report 2025*, Tables A1 and A2 
 | GhIPSS Instant Pay | 202.8 million | GHS 712 billion | GHS 3,510 |
 | POS terminals | 21.7 million | GHS 62.1 billion | GHS 2,858 |
 
-The report gives no failure rate, so we do not claim one. As arithmetic only: every 1 in 1,000 ATM transactions that failed would be about 60,000 cases a year.
+The report gives no failure rate, so we do not claim one.
+
+### An estimate for GCB's ATMs
+
+**GCB has not published its failure numbers. This is our estimate, to be replaced by GCB's own.**
+
+1. Ghana had 2,272 ATMs at the end of 2025 [3]. GCB says it has more than 340 [5], which is about 15%.
+2. Ghana's ATMs handled 60.1 million transactions in 2025 [3].
+3. If GCB's machines are used as much as the average, they handled about **9 million**.
+
+| If this many go wrong | GCB cases a year | A month | Money stuck in a year |
+|---|---|---|---|
+| 1 in 1,000 | about 9,000 | about 750 | about GHS 15 million |
+| 5 in 1,000 | about 45,000 | about 3,750 | about GHS 77 million |
+| 10 in 1,000 | about 90,000 | about 7,500 | about GHS 154 million |
+
+The money uses the national average of GHS 1,707 per ATM transaction. The failure rates are examples, not findings. GCB's machines may be busier or quieter than average, and some transactions are not withdrawals.
+
+We make no estimate for transfers or shop payments, because GCB's share of them is not public. **The first thing we would ask GCB for** is one month of counts for each: payments, failures, reversals and complaints.
 
 The average ATM withdrawal is well above our GHS 500 automatic limit, so many real refunds would need one staff approval unless GCB raises it.
 
-Bank of Ghana's 2022 complaints report names "cash not dispensed at ATM but account debited", incomplete wallet to account transfers and delays in reversing funds among customers' complaints [4].
+Bank of Ghana's 2022 complaints report names "cash not dispensed at ATM but account debited", incomplete wallet to account transfers and delays in reversing funds among customers' complaints [4]. Its 2023 report lists the ATM complaint again, but complaints that reach the central bank are only the few that were not settled earlier: 695 of every kind in 2023, of which 357 were about banks [6].
 
 ## Changing a rule when GCB answers
 
@@ -73,3 +91,5 @@ Money is in pesewas, so 100000 is GHS 1,000. A limit that no longer matches Bank
 2. https://www.bog.gov.gh/wp-content/uploads/2020/03/RECOURSE-MECHANISMS-FINAL-20-Feb-2017.pdf
 3. https://www.bog.gov.gh/wp-content/uploads/2026/08/Payment-Systems-Annual-Report-2025.pdf
 4. https://www.bog.gov.gh/wp-content/uploads/2023/05/2022-COMPLAINT-MANAGEMENT-REPORT.pdf
+5. GCB Bank, 2025 Annual Report, summary: https://www.gcbbank.com.gh/group-results-and-reporting/462-2025-annual-report. We read the summary in search results on 29 December 2026. We could not open the full report, because the site's security certificate had expired.
+6. https://www.bog.gov.gh/wp-content/uploads/2024/07/2023-COMPLAINTS-MANAGEMENT-REPORT_Publication.pdf
