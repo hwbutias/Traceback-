@@ -90,3 +90,4 @@ main textarea{width:100%;box-sizing:border-box;margin:4px 0 8px}
 .checks2 li{display:grid;grid-template-columns:62px 1fr;gap:10px}.checks2 .y{color:var(--good)}.checks2 .n{color:var(--fail)}
 @media(max-width:900px){.lab{grid-template-columns:1fr}}@media(min-width:480px) and (max-width:900px){.labform{grid-template-columns:1fr 1fr;align-items:end}}
 @media(max-width:640px){.tricks{gap:6px}.tricks .btn{padding:7px 11px;font-size:14px}.verdict{padding:16px}.verdict p{min-height:4.5em}}
+.stack.old{opacity:.35}

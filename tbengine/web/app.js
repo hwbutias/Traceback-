@@ -363,14 +363,14 @@ const TRY = [
   ['Ignore a warning', {kind: 'atm', amount: '200', proof: 'system', warning: 'yes', bank: 'no', who: 'nobody'}],
   ['Make a fair claim', {kind: 'atm', amount: '500', proof: 'system', warning: 'no', bank: 'no', who: 'nobody'}]];
 function Lab({tell}) {
-  const [x, setX] = useState(TRY[0][1]), [r, set] = useState(null), same = a => Object.keys(a).every(k => a[k] === x[k]);
-  useEffect(() => { let on = true; api('/lab?' + new URLSearchParams(x)).then(j => on && set(j)).catch(e => tell(e.message, 1)); return () => { on = false; }; }, [x]);
+  const [x, setX] = useState(TRY[0][1]), [got, set] = useState(null), r = got && got.r, now = got && got.x === x, same = a => Object.keys(a).every(k => a[k] === x[k]);
+  useEffect(() => { let on = true; api('/lab?' + new URLSearchParams(x)).then(j => on && set({x, r: j})).catch(e => tell(e.message, 1)); return () => { on = false; }; }, [x]);
   return html`<${React.Fragment}><div><h1>Try to make TraceBack pay wrongly</h1><p className="muted">Pick a trick, or build your own. The same engine that runs the demo decides. Every payment here is made up.</p></div>
     <div className="row tricks" role="group" aria-label="Tricks to try">${TRY.map(([t, a]) => html`<button key=${t} className="btn" aria-pressed=${same(a)} onClick=${() => setX(a)}>${t}</button>`)}</div>
-    <div className=${'verdict ' + (r ? r.tone : 'stop')} role="status"><h2>${r ? r.title : 'Running the rules…'}</h2><p>${r ? r.why : ''}</p></div>
+    <div className=${'verdict ' + (now ? r.tone : 'stop')} role="status"><h2>${now ? r.title : 'Running the rules…'}</h2><p>${now ? r.why : ''}</p></div>
     <div className="lab"><section className="card" aria-labelledby="lab-in"><h2 id="lab-in">Your payment</h2><div className="labform">${LAB.map(([k, l, opts]) => { const off = k === 'bank' && x.proof === 'delivered';
         return html`<label key=${k}>${l}<select value=${off ? 'no' : x[k]} disabled=${off} onChange=${e => setX({...x, [k]: e.target.value})}>${opts.map(([v, t]) => html`<option key=${v} value=${v}>${t}</option>`)}</select></label>`; })}</div></section>
-      <section className="stack" aria-label="What TraceBack does">${r && html`<${React.Fragment}>
+      <section className=${'stack' + (now ? '' : ' old')} aria-busy=${!now} aria-label="What TraceBack does">${r && html`<${React.Fragment}>
         <div className="card"><h2>What happened</h2><ol className="ran">${r.steps.map((s, i) => html`<li key=${i} className=${s.bad ? 'bad' : ''}><b>${s.min} min</b><span>${s.text}</span></li>`)}</ol></div>
         ${r.checks.length > 0 && html`<div className="card"><h2>Money checks</h2><p className="sm muted">Every one must pass. How sure the AI is does not count.</p><ul className="checks2">${r.checks.map(c => html`<li key=${c.name}><b className=${c.ok ? 'y' : 'n'}>${c.ok ? 'Passed' : 'Failed'}</b><span>${c.name}</span></li>`)}</ul></div>`}</${React.Fragment}>`}</section></div>
     <p className="sm muted">There are 1,080 ways to set this up. An automatic test runs all of them each time the code changes, and checks that money moves only when it should. Refunds are simulated, and the limits are our assumptions until GCB sets its own. Nothing you do here changes the rest of the demo.</p></${React.Fragment}>`;
