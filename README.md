@@ -34,6 +34,8 @@ TraceBack finds payments where the customer was debited but nothing arrived. It 
 
 These are not real bank results. [Full results](docs/results.json).
 
+**Try to break it:** open the live demo and choose **Try to break it**. Set up a payment, choose the proof and who approves, and the real engine decides. An automatic test runs all 1,080 combinations and checks that money moves only when the rules allow it.
+
 **See it in five minutes:** follow [one complete recovery, start to finish](docs/demo-journey.md).
 
 ## Questions reviewers ask
@@ -110,6 +112,7 @@ GitHub runs all the tests on every push, with a real PostgreSQL, and checks that
 | Records | `store.py` | Tamper-evident audit log; one refund per debit, enforced by the database |
 | Synthetic world | `generator.py`, `simulator.py` | Customers, payments, planted failures, simulated staff and partners |
 | Staff sign-in | `auth.py` | Sets who may decide a case |
+| Try to break it | `lab.py` | Runs a visitor's payment through the real engine in a private copy |
 | Dashboard | `app.py`, `web/` | FastAPI and React, with no build step |
 
 See [the audit report](docs/audit-report.md), [the requirements](docs/PRD.md), [a five-minute demo journey](docs/demo-journey.md), [what we promised and what works](docs/proposal-check.md), [where our rules come from](docs/ghana-rules.md), [failure types and ownership](docs/failure-types.md), [the rollout plan](docs/rollout.md) and [safety and AI guardrails](docs/safety.md).

@@ -719,6 +719,15 @@ def test_the_browser_may_play_the_clips_and_the_server_has_them():
     assert "media-src 'self' blob: data:" in c.get("/").headers["content-security-policy"]
 
 
+def test_the_lab_is_open_to_visitors_and_leaves_the_demo_alone():
+    before = (len(web.world.engine.cases), len(web.world.store.all_reversals()), len(web.world.store.get_audit(limit=10**6)))
+    q = {"kind": "atm", "amount": "500", "proof": "system", "warning": "no", "bank": "no", "who": "nobody"}
+    assert c.get("/api/lab", params=q).json()["title"] == "GHS 500 goes back, once"
+    assert c.get("/api/lab", params={**q, "proof": "ai", "who": "supervisor"}).json()["refunds"] == 0
+    assert c.get("/api/lab", params={**q, "amount": "999999"}).status_code == 422
+    assert before == (len(web.world.engine.cases), len(web.world.store.all_reversals()), len(web.world.store.get_audit(limit=10**6)))
+
+
 def test_the_opening_comparison_matches_the_engine():
     """The first screen tells visitors how fast each story goes. Those minutes must be what the engine really does."""
     js = (Path(web.__file__).parent / "web" / "app.js").read_text()

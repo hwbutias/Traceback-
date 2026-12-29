@@ -10,6 +10,7 @@ import os
 import random
 import statistics
 import threading
+from functools import lru_cache
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -21,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import hotspots
+from . import hotspots, lab
 from .ai import CaseClassifier, GeminiReader, LocalReader
 from .assistant import Assistant, stage_of
 from .speak import clips
@@ -634,6 +635,19 @@ def audit(money: bool = False, role: str = Depends(only("manager"))):
 def rules():
     r = world.engine.rules
     return [{"channel": ch, "limit": f"{n} {unit}", "source": r.refund_source(ch)} for ch, (n, unit) in r.refund_within.items()]
+
+
+@lru_cache(maxsize=2048)
+def lab_run(kind, amount, proof, warning, bank, who):
+    return lab.run(world.engine.rules, kind, amount, proof, warning, bank, who)
+
+
+@app.get("/api/lab")
+def try_to_break_it(kind: Literal["transfer", "shop", "atm"], amount: Literal["200", "500", "800", "2500"],
+                    proof: Literal["system", "ai", "officer", "none", "delivered"], warning: Literal["no", "yes"],
+                    bank: Literal["no", "before", "after"], who: Literal["nobody", "officer", "supervisor"]):
+    """Open to visitors. It runs the real engine in a private copy, so nothing in the demo changes."""
+    return lab_run(kind, int(amount), proof, warning, bank, who)
 
 
 @app.get("/api/results")

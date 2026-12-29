@@ -544,3 +544,19 @@ def test_late_work_goes_up_and_stays_up_once_the_supervisor_takes_it():
     assert e.desk(case(status="claim_sent", escalated=True)) == "officer"            # a late partner is the officer's call to make
     assert e.desk(case(passed_to="officer", escalated=True)) == "officer" and e.desk(case(passed_to="supervisor")) == "supervisor"
     assert e.desk(case(open=False)) == "" and e.desk(case(open=False, alarm="x")) == "supervisor"
+
+
+def test_nobody_can_make_the_lab_pay_wrongly():
+    """Runs every way a visitor can set up a payment and compares it with the written rules, worked out here separately."""
+    from tbengine import lab
+    rules, n = BankRules(), 0
+    for x in lab.every_combination():
+        r = lab.run(rules, **x); n += 1
+        automatic = x["proof"] == "system" and x["amount"] <= 500 and x["warning"] == "no"
+        by_staff = (x["proof"] == "system" and (x["who"] == "supervisor" or (x["who"] == "officer" and x["amount"] <= 2000))
+                    or x["proof"] == "officer" and x["who"] == "supervisor")
+        assert r["refunds"] == int(x["bank"] != "before" and (automatic or by_staff)), x
+        assert r["paid"] in (0, x["amount"] * 100), x
+        assert r["alarm"] == bool(r["refunds"] and x["bank"] == "after"), x         # paid twice is never hidden
+        assert not (r["refunds"] and not all(k["ok"] for k in r["checks"])), x
+    assert n == 1080

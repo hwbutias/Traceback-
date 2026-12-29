@@ -37,6 +37,12 @@ Cases, the audit log, the report, the call list, failing ATMs and shops, and pro
 
 If the bank's undo or a delivery record arrives after a refund, TraceBack raises an alarm. It does not take money back. The case returns to the top of the staff list until a supervisor writes down what was done.
 
+## Try it yourself
+
+**Try to break it** in the demo lets anyone set up a payment and attack these rules, without signing in. `test_nobody_can_make_the_lab_pay_wrongly` runs all 1,080 combinations. It works out the right answer separately and compares.
+
+**One case it does not hide:** if the bank's own system returns the money after our 30-minute wait, the customer can be paid twice. TraceBack raises an alarm for a supervisor. The wait must be set from GCB's real times.
+
 ## What the AI may do
 
 | AI | Allowed | Not allowed |
